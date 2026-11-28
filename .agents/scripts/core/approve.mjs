@@ -14,9 +14,11 @@ import { contentFingerprint } from './fingerprint.mjs';
 import {
   approvalExample, approvalFiles, approvalNorm, approvalPendingPairs, approvalPhrases, approvalSay, approvalSentences, approvalWords, approvalsDirOf, captureFieldOf,
   findApproval, kindSlug, kindWords, latestCapture, latestRequest, promptsDir, safeStateFile, seq3, sharedDirOf, sortedNames, textHasApproval, validApprovalKind,
-  APPROVAL_FILLERS, rationaleLineIn, DESIGN_MD_CANDIDATES,
+  APPROVAL_FILLERS, HEDGE_WORDS, rationaleLineIn, DESIGN_MD_CANDIDATES,
 } from './approvals.mjs';
-import { blockingFindingIds, gateFocusStatus, gateLatestFile, requiredGates, taskPatchFingerprint } from './gates.mjs';
+import { answersOpenQuestion } from './answerforms.mjs';
+import { blockingFindingIds, gateFocusStatus, gateLatestFile, requiredGates, taskPatchFingerprint, testReviewConfigCaps } from './gates.mjs';
+import { forecastRows, readTail } from './forecast.mjs';
 import { gateFingerprint } from './fingerprint.mjs';
 import { sha256, sha256File } from './hash.mjs';
 import { ledgerIf } from './lifecycle.mjs';
@@ -25,11 +27,16 @@ import * as proc from './proc.mjs';
 import { Context } from './context.mjs';
 import { LockSet, takeCommandLocks } from './lock.mjs';
 import { isDir, isFile } from './paths.mjs';
+import { mutantNeed, parseReviewBudget } from './testreviewbudget.mjs';
 import { WS, fileLines, gateField, ledgerRows, readBytes, sectionValue, textLines } from './records.mjs';
 import { requireRun, runDir } from './runs.mjs';
-import { riskGateFocuses } from './signals.mjs';
+import { pipelineClass, pipelineClassValid, riskGateFocuses } from './signals.mjs';
+import { weightProfile } from './weight.mjs';
 import { exceptionLines, exceptionsBaseLines, exceptionsBaseline, exceptionsHash, exceptionsRow } from './testreview.mjs';
 import { asciiLower } from './shellglob.mjs';
+import { addStanding, standingSaid } from './standing.mjs';
+import { standingWaiverKey } from './knownissues.mjs';
+import { measureBinding, measureRows, measureWhere } from './standingmeasure.mjs';
 
 
 const bs = (/** @type {string} */ s) => Buffer.from(s, 'utf8').toString('latin1');
@@ -146,15 +153,18 @@ function hashFileOrBridge(file) {
 }
 
 /** `rationale_line ID`: the justification line of the first DESIGN.md candidate that has it. @param {Context} ctx @param {string} id */
-export function rationaleLine(ctx, id) {
+export function rationaleLine(ctx, id) { return rationaleSource(ctx, id).line; }
+
+/** The line of `rationale_line` and the project-relative path of the DESIGN.md that holds it (A361: the surface a standing rationale is bound to). @param {Context} ctx @param {string} id @returns {{ line: string, file: string }} */
+export function rationaleSource(ctx, id) {
   for (const c of DESIGN_MD_CANDIDATES) {
     const f = `${ctx.root}/${c}`;
     if (!isFile(f)) continue;
     const t = readBytes(f);
     const line = t === null ? '' : rationaleLineIn(id, t);
-    if (line !== '') return line;
+    if (line !== '') return { line, file: c };
   }
-  return '';
+  return { line: '', file: '' };
 }
 
 /**
@@ -241,7 +251,7 @@ export function runLanguage(ctx, id) {
 
 // ---- several approvals in one message (A202 item 31) ---------------------------------------------------------------------------------
 
-const HEDGE = ' not no never dont cant wont if unless but maybe wait hold however hayir degil yok ama eger ancak fakat sonra bekle emin cancel undo stop ignore nope nah revoke reject withdraw abort halt disregard cannot isnt shouldnt negative refuse deny denied oppose jk iptal vazgectim hmm ';
+const HEDGE = HEDGE_WORDS;
 
 /** The trimmed text of awk's `trim`. @param {string} s */
 const trimSp = (s) => s.replace(/^ +| +$/g, '');
@@ -266,14 +276,14 @@ export function approvalMultiScan(ctx, text, runId, sha) {
     if (/^(```|~~~)/.test(t)) { if (!fence) { fence = true; seg.push(['Q', t.slice(0, 40)]); } else fence = false; continue; }
     if (fence) continue;
     if (t.startsWith('>')) { seg.push(['Q', t.slice(0, 40)]); continue; }
-    for (const part of line.split(',')) {
+    for (const part of line.split(/[,;]/)) {   // A350: `;` separates like `,` and a line
       const s = trimSp(part);
       if (s === '') continue;
       seg.push([s.split(/ +/).filter((w) => w !== '').length > 16 ? 'L' : 'T', s.slice(0, 200)]);
     }
   }
   const no = `M${TAB}no${TAB}${sha}\n`;
-  if (seg.length < 2) return no;
+  if (seg.length < 1) return no;   // A350: ONE segment may name several open kinds ("approve plan and scope"); a lone segment that approves fewer than two is left to the plain path below
   /** @type {string[]} */ const pg = [];
   const pairs = [...new Set(approvalPendingPairs(ctx, runId).map(([t, k]) => `${t} ${k}`))].sort();
   for (const p of pairs) { const [t, k] = [p.slice(0, p.indexOf(' ')), p.slice(p.indexOf(' ') + 1)]; if (k !== '') pg.push(`${t}|${approvalWords(ctx, t, k)}|${k}`); }
@@ -283,6 +293,8 @@ export function approvalMultiScan(ctx, text, runId, sha) {
   const pl = approvalPhrases(ctx).split(',').map(approvalNorm);
   let i = 0; let nok = 0; let nnop = 0; let over = 0; let out = ''; let acc = ''; let rj = ''; let veto = false;
   const parse = (/** @type {string} */ p) => { const pt = p.slice(0, p.indexOf('|')); const pr = p.slice(p.indexOf('|') + 1); return { pt, pw: pr.slice(0, pr.indexOf('|')), pk: pr.slice(pr.indexOf('|') + 1) }; };
+  // the words of every open kind: a segment may name several of them, each by its own word (never a blanket "approve everything")
+  const named = [...new Set(pg.map((p) => parse(p).pw))];
   for (const [ty, s] of seg) {
     if (ty === 'Q') { out += `S${TAB}no${TAB}quoted or pasted text is never an approval${TAB}${s}\n`; continue; }
     i++;
@@ -294,11 +306,13 @@ export function approvalMultiScan(ctx, text, runId, sha) {
         const { pt, pw, pk } = parse(p);
         const key = `${pt}|${pw}`;
         let r = cache.get(key);
-        if (r === undefined) { r = textHasApproval(ctx, `${s}\n`, pw, pt); cache.set(key, r); }
+        if (r === undefined) { r = textHasApproval(ctx, `${s}\n`, pw, pt, named); cache.set(key, r); }
         if (r) hit += ` ${pt}|${pk}`;
       }
     }
     if (hit !== '') { nok++; acc += hit; out += `S${TAB}ok${TAB}${hit.slice(1)}${TAB}${s}\n`; continue; }
+    // A350: the answer to a pending user-only question ("böl", "soru 1: a") beside approvals is neither an approval nor a hedge: it is recorded as the user's answer by the hook's own `answer --captured`
+    if (ty === 'T' && !s.includes('?') && answersOpenQuestion(ctx, runId, s)) { out += `S${TAB}ans${TAB}answer to a pending question${TAB}${s}\n`; continue; }
     const n = approvalNorm(`${s}\n`);
     const neg = n.split(' ').some((w) => w !== '' && HEDGE.includes(` ${w} `));
     const low = ` ${n} `;
@@ -321,6 +335,7 @@ export function approvalMultiScan(ctx, text, runId, sha) {
     out += `S${TAB}no${TAB}${why}${TAB}${s}\n`;
   }
   if (over > 0) out += `S${TAB}no${TAB}more than ${maxN} approvals in one message (limit ${maxN})${TAB}${over} extra segment(s)\n`;
+  if (seg.length === 1 && new Set(acc.split(/[ \t\n]+/).filter((x) => x !== '')).size < 2) return no;
   let mode = 'no'; let quiet = '';
   for (const a of acc.split(/[ \t\n]+/).filter((x) => x !== '')) if (`\n${rj}`.includes(` ${a}`) || `\n${rj}`.includes(`\n${a}`)) veto = true;
   if (veto) { /* no */ } else if (nok >= 2 || (nok >= 1 && nnop === 0)) mode = 'yes';
@@ -349,7 +364,7 @@ export function approvalScanReport(scan, nrec) {
   /** @type {string[]} */ const m = [];
   for (const l of scan.split('\n')) {
     const f = l.split(TAB);
-    if (f[0] !== 'S') continue;
+    if (f[0] !== 'S' || f[1] === 'ans') continue;
     t++;
     if (f[1] === 'ok') k++; else m.push(`multi: not recorded: ${(f[3] ?? '').slice(0, 60)}: ${f[2] ?? ''}`);
   }
@@ -372,7 +387,7 @@ function approvalWhy(ctx, kind, bound, turkish) {
       case 'plan': return bs('denetimli özerklik: plan yalnızca kullanıcı onayından sonra dondurulur');
       case 'destructive': return bs('plan yıkıcı bir veri değişikliği bildiriyor');
       case 'single_step': return bs('yıkıcı değişiklikte expand/contract adımı yok: okuma ile silme arasında durulacak nokta olmadan tek adımda çalışır');
-      case 'scope': return bs('değişiklik kapsama yol ekliyor, PLAN ## Test exceptions bölümünü değiştiriyor veya görev kimsenin istemediği mevcut bir kusuru düzeltiyor');
+      case 'scope': return bs('değişiklik kapsama yol ekliyor, PLAN ## Test exceptions bölümünü değiştiriyor, PLAN ## Test review budget için varsayılanların üstünde sınır koyuyor veya görev kimsenin istemediği mevcut bir kusuru düzeltiyor');
       case 'budget': return bs('düzeltme turları bitti: yeniden dondurma yeni bir düzeltme bütçesi başlatır');
       case 'mutation_budget': return bs('test_trust.mutation_budget planın ## Tests ölçütlerinden az: ölçüt başına bir mutant gerekir; bütçe yalnızca bu koşuda artar');
       case 'tree': return bs('çalışma ağacına bu koşunun hiçbir işçi penceresinin kaydetmediği bir değişiklik girdi: onaylarsanız koşu korunur ama bütün kapılar yeni içerik üzerinde yeniden çalışır');
@@ -395,7 +410,7 @@ function approvalWhy(ctx, kind, bound, turkish) {
     case 'plan': return 'supervised autonomy: the plan freezes only after user approval';
     case 'destructive': return 'the plan declares a destructive data change';
     case 'single_step': return 'the destructive change has no expand/contract steps: it would run as one step, with no point to stop between reading and dropping';
-    case 'scope': return 'the amendment adds scope paths or changes PLAN ## Test exceptions, or the task fixes a pre-existing defect nobody asked about';
+    case 'scope': return 'the amendment adds scope paths or changes PLAN ## Test exceptions, sets a PLAN ## Test review budget cap above the defaults, or the task fixes a pre-existing defect nobody asked about';
     case 'budget': return 'the fix rounds are exhausted: a refreeze would start a fresh fix budget';
     case 'mutation_budget': return 'test_trust.mutation_budget is below the criteria of PLAN ## Tests (one mutant each is the minimum): the budget is raised for this run only, .agents/config.yaml is not edited';
     case 'tree': return 'a change entered the working tree that no worker window of this run recorded (a failover worker, an editor, another process): you inspect it (agent.sh tree-inspect); accepting it keeps the run, but every gate runs again on the new content; declining leaves the run as it is';
@@ -466,10 +481,27 @@ export function planTestAcs(plan) {
   return seen.size;
 }
 
+/** The mutation budget a plan needs (A359): the criteria floor, or what its `## Test review budget` states or derives. @param {string} plan */
+export function planMutantNeed(plan) { return mutantNeed(plan, planTestAcs(plan)); }
+
+/**
+ * The mutation budget a run's plan needs (A364): none in the light profile (no mutation budget approval is asked there; the reviewer is told by instruction, nothing is enforced), else what the plan needs (`planMutantNeed`).
+ * @param {Context} ctx @param {string} id
+ */
+export function mutantNeedFor(ctx, id) {
+  const dir = runDir(ctx, id);
+  if (weightProfile(ctx, dir).light) return 0;
+  return planMutantNeed(readBytes(`${dir}/PLAN.md`) ?? '');
+}
+
 /** `mutation_budget ID` @param {Context} ctx @param {string} id */
 export function mutationBudget(ctx, id) {
-  let b = ctx.config().get('test_trust.mutation_budget', '20');
-  if (!/^[0-9]+$/.test(b)) b = '20';
+  const g = ctx.config().get('test_trust.mutation_budget', '');
+  let b = /^[0-9]+$/.test(g) ? g : '20';
+  // A364 (issue 338 C4): the class default, when the class has one, applies unless the project set a lower value itself (a stricter project setting wins: a global value below the default 20)
+  const cls = pipelineClass(ctx, runDir(ctx, id));
+  const cb = pipelineClassValid(cls) ? ctx.config().get(`pipelines.${cls}.mutation_budget`, '') : '';
+  if (/^[0-9]+$/.test(cb) && Number(cb) >= 1) b = /^[0-9]+$/.test(g) && Number(g) >= 1 && Number(g) < 20 && Number(g) < Number(cb) ? g : cb;
   let o = (readBytes(`${runDir(ctx, id)}/mutation_budget`) ?? '').replace(/\n+$/, '');
   if (!/^[0-9]+$/.test(o)) o = '0';
   o = o.replace(/^0+/, '');
@@ -477,6 +509,27 @@ export function mutationBudget(ctx, id) {
   const raised = new RegExp(`^test_trust\\.mutation_budget ${o} for this run, approval `);
   if (!ledgerRows(ctx, runDir(ctx, id), 'raise-budget').some((r) => raised.test(r.detail))) o = '0';
   return BigInt(o) > BigInt(b) ? o : b;
+}
+
+/**
+ * The rows a plan approval shows besides the plan (A364, issue 338 C4; informational, no new approval kind): the forecast of finished runs of the same class and the test review budget
+ * (rounds, minutes, mutants) the plan states or the config defaults give, with a note where a value is above the default (that part still needs the user's `scope` or `mutation_budget`
+ * approval, as A359 says).
+ * @param {Context} ctx @param {string} id @param {string} plan
+ */
+function planApprovalRows(ctx, id, plan) {
+  const dir = runDir(ctx, id);
+  const cls = pipelineClass(ctx, dir);
+  const hist = readTail(`${ctx.sharedMain()}/.agents/local/metrics/records.jsonl`);
+  let out = pipelineClassValid(cls) ? forecastRows(hist, cls) : '';
+  const [dr, dm] = testReviewConfigCaps(ctx);
+  const dmut = Number(mutationBudget(ctx, id));
+  const b = parseReviewBudget(plan);
+  if (!b.present) return `${out}   test review budget: rounds ${dr}, minutes ${dm}, mutants ${weightProfile(ctx, dir).light ? 'none (light profile)' : dmut} (config defaults; the plan states none)`;
+  const fmt = (/** @type {string} */ name, /** @type {number} */ v, /** @type {number} */ d, /** @type {string} */ over) => (v === d ? `${name} ${v}` : v > d ? `${name} ${v} (default ${d}, needs your ${over} approval)` : `${name} ${v} (default ${d})`);
+  const need = weightProfile(ctx, dir).light ? 0 : mutantNeed(plan, planTestAcs(plan));
+  out += `   test review budget: ${fmt('rounds', b.rounds ?? dr, dr, 'scope')}, ${fmt('minutes', b.minutes ?? dm, dm, 'scope')}, ${need === 0 ? 'mutants none (light profile)' : fmt('mutants', need, dmut, 'mutation_budget')}`;
+  return out;
 }
 
 /** `request_approval ID KIND` @param {Context} ctx @param {string} id0 @param {string} kind0 */
@@ -502,18 +555,30 @@ export function requestApproval(ctx, id0, kind0) {
   if (kind === 'known-issue') rows = tsvRows(`${sharedDirOf(ctx, 'known-issues')}/PROPOSAL.tsv`, (f) => `   known issue: ${f[0]} ${f[1] ?? ''}: ${f[2] ?? ''} (follow-up task ${f[3] ?? ''})`);
   if (kind === 'scale') rows = tsvRows(`${sharedDirOf(ctx, 'scale')}/PROPOSAL.tsv`, (f) => `   timeouts.${f[0]}: ${f[1] ?? ''}`);
   if (kind === 'rename') rows = tsvRows(`${sharedDirOf(ctx, 'rename')}/PROPOSAL.tsv`, (f) => `   rename: ${f[0]} -> ${f[1] ?? ''}`);
-  if (kind.startsWith('rationale:')) rows = `   rationale line of DESIGN.md: ${rationaleLine(ctx, kind.slice(10))}`;
+  if (kind.startsWith('rationale:')) rows = `   rationale line of DESIGN.md: ${rationaleLine(ctx, kind.slice(10))}\n   to keep this rationale for this project (not asked again in other tasks, batches or runs while this exact line stays; a changed line is asked again), add the word standing: "approve rationale ${kind.slice(10)} standing"; without it the approval is for this run only; revoke later with "revoke ${kind.slice(10)}"`;
   if (kind.startsWith('waive:') && id !== '-') {
     let wr = '';
     try { wr = waiveTarget(ctx, id, kind.slice(6)); } catch (e) { if (!(e instanceof ProoflineError)) throw e; }
     if (wr !== '') {
       const wg = waiveGroupIds(ctx, wr, kind.slice(6));
-      if (wg.length > 1) rows = `   this one decision covers ${wg.length} findings of the same rule in ${wr.slice(wr.lastIndexOf('/') + 1)}: ${wg.slice(0, 3).join(' ')} ... (detail: that gate record and the report); the lead records it with: agent.sh waive ${id} ${kind.slice(6)} --group --reason TEXT`.replace(' ... (detail', '... (detail');
+      const carry = wg.filter((f) => standingWaiverKey(ctx, id, wr, f) !== null);
+      if (carry.length > 0) rows = `   ${carry.length} of ${wg.length > 1 ? 'these' : 'this'} finding(s) already existed on the unchanged base: to keep the waiver for this project (exactly that rule, file and content; not asked again in other tasks, batches or runs; a changed file or finding is asked again), add the word standing: "approve ${kind.slice(6)} standing"; without it the waiver is for this run only; revoke later with "revoke <rule>"`;
+      // A380 (C3): a failed measured visual item can be kept per page or per page kind, at the worst value approved
+      const ms = measureRows(ctx, id, wr, wg);
+      // the rows shown here are bound to the request: `waive` keeps rows only when the rows it rebuilds have this digest (a report rewritten in between keeps nothing)
+      if (ms.length > 0) appendFileSync(`${ad}/${n}-request-${kindSlug(kind)}.yaml`, latin1Buf(`measure_keep: "${measureBinding(ms)}"\n`));
+      if (ms.length > 0) {
+        rows += `${rows === '' ? '' : '\n'}   measured item(s) of the visual report: to keep this waiver for this project, add the word standing: "approve ${kind.slice(6)} standing"; it is then kept only for:`;
+        for (const k of ms) rows += `\n     ${k.rule} ${k.threshold} on ${measureWhere(k.surface)} at a value no worse than ${k.value}`;
+        rows += '\n   a worse value, another threshold, another check or a page outside those paths is asked again; without the word the waiver is for this run only; revoke later with "revoke <check>"';
+      }
+      if (wg.length > 1) rows += `${rows === '' ? '' : '\n'}   this one decision covers ${wg.length} findings of the same rule in ${wr.slice(wr.lastIndexOf('/') + 1)}: ${wg.slice(0, 3).join(' ')} ... (detail: that gate record and the report); the lead records it with: agent.sh waive ${id} ${kind.slice(6)} --group --reason TEXT`.replace(' ... (detail', '... (detail');
     }
   }
   if (kind === 'scope' && plan !== null) rows = scopeExceptionRows(ctx, id, plan);
   if (kind === 'scope' && plan !== null && rows === '' && exceptionLines(plan).length > 0 && exceptionsRow(ctx, runDir(ctx, id))?.approval === '') rows = unapprovedExceptionRows(plan);
-  if (kind === 'mutation_budget') rows = `   mutation budget: ${mutationBudget(ctx, id)}, PLAN ## Tests criteria: ${planTestAcs(plan ?? '')}`;
+  if (kind === 'plan' && id !== '-' && plan !== null) rows = planApprovalRows(ctx, id, plan);
+  if (kind === 'mutation_budget') rows = `   mutation budget: ${mutationBudget(ctx, id)}, PLAN ## Tests criteria: ${planTestAcs(plan ?? '')}, needed by the plan (criteria, ## Test review budget): ${planMutantNeed(plan ?? '')}`;
   let out = '';
   if (kind === 'batch') out += `QUESTIONS:\n1. Approve the night batch shown above (batch ${bound.slice(0, 12)})?\n`;
   else if (tr) out += bs(`QUESTIONS:\n1. ${id} için ${kind} onaylansın mı?\n`);
@@ -695,6 +760,10 @@ export function approveOne(ctx, id, kind0, st) {
   const file = `${ad}/${n}-${slug}.yaml`;
   const { epoch } = now();
   let body = `kind: "${kind}"\nbound: "${bound}"\nsource: "${src}"\nsession: "${session}"\ncapture_sha256: "${csha}"\ncapture_id: "${cid}"\ncapture_time: ${time}\nrequest: "${req.slice(req.lastIndexOf('/') + 1)}"\nanswered_by: "user"\napproved_at: ${epoch}\nconsumed: "false"\n`;
+  // A361: the user keeps this approval for the project only by saying so: the word `standing` (kalici) in the segment that names the rationale or the finding of a message that was captured
+  const named = approvalNorm(`${kindWords(kind).split(' ').pop() ?? ''}\n`);
+  const standing = src === 'prompt_capture' && /^(rationale|waive):/.test(kind) && standingSaid(ctx, text, named);
+  if (standing) body += 'standing: "true"\n';
   if (dlv !== '') body += `delivery: "${dlv}"\n`;
   const ref = gateField(ctx, req, 'ref');
   if (ref !== '') body += `ref: "${ref}"\n`;
@@ -706,6 +775,14 @@ export function approveOne(ctx, id, kind0, st) {
   const tok = id === '-' ? '' : `approvals/${n}-${slug}.yaml@${sha256File(file)} `;
   ledgerIf(ctx, id, 'approval', '-', '-', `${tok}${kind} source=${src} answered_by=user bound=${bound}`);
   ctx.out(`approval recorded: ${id} ${kind} (${src})\n`);
+  // A361 (issue 338 C3): a rationale the user approved from their own message AND asked to keep (`standing`) is kept for the project, bound to the exact DESIGN.md line (rule, document, sha256 of the line)
+  if (standing && kind.startsWith('rationale:') && id !== '-') {
+    const rid = kind.slice(10);
+    const rs = rationaleSource(ctx, rid);
+    if (rs.file !== '' && sha256(rs.line) === bound && addStanding(ctx, { scope: 'rationale', rule: rid, surface: rs.file, fp: bound, message: cid, origin: `${id} ${n}-${slug}.yaml`, named })) {
+      ctx.out(`standing rationale recorded: ${rid} on ${rs.file} (kept for this project while that exact line stays; revoke: agent.sh standing revoke ${rid})\n`);
+    }
+  }
 }
 
 /** Is stdin and stdout a terminal (the interactive path of `approve`)? @param {Context} ctx */

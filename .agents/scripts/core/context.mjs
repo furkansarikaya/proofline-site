@@ -18,6 +18,7 @@ import { projectRoot, sharedRoot } from './paths.mjs';
  * @property {boolean} [isProcess] true when stdout and stderr are this process's own descriptors (the CLI): a child may inherit them
  * @property {boolean} [viaAgent] the core was started by agent.sh (the leading `--pl-argv0`): the `cli` names of bin/proofline are then refused
  * @property {string} [argv0] agent.sh's own $0 as typed, already checked to name the core's sibling agent.sh (see main() in proofline-core.mjs)
+ * @property {(req: { url: string, body: string, timeoutMs: number, maxBytes: number }) => ({ status: number, body: Buffer | string } | { error: 'timeout' | 'redirect' | 'network' | 'too_large' | 'scheme' | 'unsupported' })} [http] the one HTTP POST of `advisory-check` (A373), synchronous; absent = the real request by a child process. Only code that builds the Io sets it (tests); never a command line, file or variable
  * @property {string} [scriptPath] the file whose folder is <root>/.agents/scripts (agent.sh or proofline-core.mjs); default: this core
  */
 
@@ -56,6 +57,9 @@ export class Context {
     /** @type {string | null} */ this._shared = null;
     /** @type {Array<['out' | 'err', Buffer]>} */ this.chunks = [];
     /** @type {Map<string, unknown>} */ this.memo = new Map();
+    /** lines the handler declares must survive the output cap (A365, outputshape.mjs): only the control plane's own state registers one, never text it reads @type {string[]} */
+    this.protectedLines = [];
+    /** the bytes a table command may print (A365, outputshape.mjs prepare); null = no limit @type {number | null} */ this.rowBudget = null;
     /** fp_fast of agent.sh: 'no' (always hash), 'yes' (read-only commands: use the fingerprint cache), 'refresh' (sealing commands: hash, then store) */
     this.fpMode = 'no';
     /** ctp_base of agent.sh: set by delivered mode; task paths are then measured from this commit instead of HEAD */
@@ -108,6 +112,8 @@ export class Context {
 
   /** @param {string} text a byte string */
   out(text) { this.chunks.push(['out', Buffer.from(text, 'latin1')]); }
+  /** Print a line the output cap must never drop, and register it as protected (A365). @param {string} text a byte string with its newline */
+  keep(text) { this.out(text); this.protectedLines.push(text); }
   /** @param {string} text a byte string */
   err(text) { this.chunks.push(['err', Buffer.from(text, 'latin1')]); }
 

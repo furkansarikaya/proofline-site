@@ -20,9 +20,12 @@ import { entryRecordPath } from './codexprofile.mjs';
 import * as proc from './proc.mjs';
 import { hgit } from './hgit.mjs';
 import { archiveRun } from './runend.mjs';
+import { ledgerAppend } from './lock.mjs';
 import { pathMatches } from './scope.mjs';
 import { requireLead } from './approve.mjs';
 import { textLines } from './records.mjs';
+import { pruneEmptyRunFolders } from './tidy.mjs';
+import { syncCanonical } from './basesync.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -298,7 +301,7 @@ export function dropHalfWorktree(ctx, d) {
 
 // ---- the commands ---------------------------------------------------------------------------------------------------------------------------
 
-/** `worktree-add ID`: a detached worktree at the canonical branch's local tip, prepared; prints its folder. An existing one is reused. @param {Context} ctx @param {string[]} args */
+/** `worktree-add ID`: a detached worktree at the canonical branch's local tip (fast-forwarded from origin first, A357), prepared; prints its folder. An existing one is reused. @param {Context} ctx @param {string[]} args */
 export function worktreeAdd(ctx, args) {
   requireLead(ctx);
   const id = args[0] ?? '';
@@ -312,8 +315,12 @@ export function worktreeAdd(ctx, args) {
   if (existsSync(d)) fail(`${bytes(d)} exists but is not a registered worktree; remove that folder, then run worktree-add again`);
   const branch = ctx.config().get('canonical_branch', '');
   if (branch === '') fail('canonical_branch not configured');
+  if (git(ctx, ['rev-parse', '-q', '--verify', `refs/heads/${branch}`]).status !== 0) fail(`canonical branch not found locally: ${branch}`);
+  // A357: the base is the canonical branch of the remote: a local branch that a merge left behind is fast-forwarded first, and a worktree is never started behind it or on a diverged one
+  const synced = syncCanonical(ctx, rwMain(ctx), branch);
+  for (const n of synced.notes) ctx.err(`worktree-add: ${n}\n`);
+  if (!synced.ok) fail(`worktree-add refused: ${synced.state === 'diverged' ? '' : `the base is behind origin/${branch}: `}${synced.message}`);
   const sha = git(ctx, ['rev-parse', '-q', '--verify', `refs/heads/${branch}`]);
-  if (sha.status !== 0) fail(`canonical branch not found locally: ${branch}`);
   mkdirSync(path.dirname(d), { recursive: true });
   // A264: a record left by an earlier worktree of this id (removed by hand) is deleted BEFORE the new worktree exists, so a failed write of the new record cannot leave the old one to name
   // a git folder that the new worktree may come to own; when it cannot be deleted nothing is added (fail closed)
@@ -366,12 +373,16 @@ export function worktreeRemove(ctx, args) {
   /** @type {string[]} */ let runs = [];
   try { runs = readdirSync(runsDir).filter((n) => !n.startsWith('.') && isDir(`${runsDir}/${n}`)).sort(); } catch { runs = []; }
   if (runs.length > 0 && !force) fail(`the worktree of ${id} still holds the run: ${runs.join(' ')} (its evidence goes with it). Finish or clean up the run first, or: agent.sh worktree-remove ${id} --force`);
+  // C8e: a forced removal is a workaround the control plane saw: one row in the ledger of each run it takes away, before the archive keeps it
+  if (force) for (const r of runs) { try { ledgerAppend(`${runsDir}/${r}`, 'lead', 'forced-removal', '-', '-', `worktree-remove ${id} --force`); } catch { /* the removal goes on; the row is a record, not a gate */ } }
   for (const r of runs) archiveRun(ctx, r, `${runsDir}/${r}`);
   const rm = hgit(ctx, ctx.root, ['worktree', 'remove', '--force', d], { stdio: ['ignore', 'ignore', 'ignore'] });
   if (rm.status !== 0) fail(`could not remove the worktree ${bytes(d)}`);
   hgit(ctx, ctx.root, ['worktree', 'prune']);
   dropEntryRecord(d);
   try { rmdirSync(path.dirname(d)); } catch { /* not empty */ }
+  const empty = pruneEmptyRunFolders(`${rwMain(ctx)}/.agents/runs`);   // A357
+  if (empty.length > 0) ctx.out(`removed empty run folders: ${empty.join(' ')}\n`);
   ctx.out(`worktree removed: ${id}\n`);
   return 0;
 }

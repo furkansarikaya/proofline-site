@@ -16,7 +16,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSyn
 import os from 'node:os';
 import path from 'node:path';
 import { approvedBatchTask, batchApproval, pendingRequest, sharedDirOf } from './approvals.mjs';
-import { approvalBound, nextNum, planTestAcs, requireLead, requireOpenRun, rationaleLine } from './approve.mjs';
+import { approvalBound, mutantNeedFor, nextNum, requireLead, requireOpenRun, rationaleLine } from './approve.mjs';
 import { bytes } from './config.mjs';
 import { prView, deliverDir } from './deliver.mjs';
 import { ProoflineError, fail } from './errors.mjs';
@@ -37,8 +37,11 @@ import { DEFAULT_FALLBACK, knowledgeDefaultTaken } from './ksuggest.mjs';
 /** The program systemd-inhibit holds the lock for: it ends when the session pid is gone (signal 0 says ESRCH). Node code, so no shell is started (A251). */
 const INHIBIT_WATCH = "const p = Number(process.argv[1]); setInterval(() => { try { process.kill(p, 0); } catch (e) { if (e.code === 'ESRCH') process.exit(0); } }, 5000);";
 import { batchAnswerRow } from './knownissues.mjs';
+import { ASK_USE, codexAsk, sameUiAsk, text as utf8Text, uiPick } from './answerforms.mjs';
+import { safeSession } from './capture.mjs';
 import { now } from './clock.mjs';
-import { afterFrontMatter } from './taskfile.mjs';
+import { limitRows } from './outputshape.mjs';
+import { afterFrontMatter, scopeEntryCovers } from './taskfile.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 /** @typedef {{ id: string, state: string, detail: string, question: string, pr: string, epoch: string }} Row */
@@ -253,6 +256,26 @@ function ownState(ctx, id) {
 }
 
 /**
+ * Can two scope entries (a file, a folder or a glob) name the same file (A355)? Two plain entries: equal or one covers the other. When one is a glob, the literal
+ * directory before its first wildcard is compared with the other entry's (its own literal directory for a glob) and a prefix relation either way is an overlap: this
+ * serializes more than needed (`src/a*` against `*.ts` can be disjoint) and never runs two tasks that may touch one file side by side.
+ * @param {string} a @param {string} b
+ */
+export function scopeEntriesOverlap(a, b) {
+  // case-insensitive (a macOS or Windows checkout names one file with two spellings); `{` is a wildcard too (`src/{a,b}/*.ts`)
+  a = asciiLower(a); b = asciiLower(b);
+  const wild = (/** @type {string} */ e) => /[*?[{]/.test(e);
+  if (!wild(a) && !wild(b)) return a === b || scopeEntryCovers(a, b) || scopeEntryCovers(b, a);
+  const dir = (/** @type {string} */ e) => {
+    const w = e.search(/[*?[{]/);
+    const lit = w < 0 ? e : e.slice(0, w);
+    return (w < 0 ? lit : lit.slice(0, lit.lastIndexOf('/') + 1)).replace(/^\/+|\/+$/g, '');
+  };
+  const x = dir(a); const y = dir(b);
+  return x === '' || y === '' || x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+}
+
+/**
  * `derive`: one row per task of order.tsv, in order: ID state detail question PR merge-epoch. State: merged, parked, skipped (a dependency is parked or
  * skipped), waiting (a dependency is still open) or open (detail: the action).
  * @param {Context} ctx @returns {Row[]}
@@ -292,9 +315,11 @@ export function derive(ctx) {
         }
       }
       if (s === '' && hasPaths) {
-        const mine = new Set(paths.filter((x) => x[0] === id).map((x) => x[1]));
+        // A355: the rows are scope entries (a file, a folder or a glob): two entries overlap when they are equal or one covers the other
+        const mine = paths.filter((x) => x[0] === id).map((x) => x[1]);
+        const overlap = (/** @type {string} */ e) => mine.some((m) => scopeEntriesOverlap(m, e));
         for (const x of paths) {
-          if (x[0] === id || !mine.has(x[1])) continue;
+          if (x[0] === id || !overlap(x[1])) continue;
           // only a task that comes EARLIER in the order and is not merged
           const xi = orderIndex(x[0]); const me = orderIndex(id);
           if (xi >= 0 && xi < me && mergedPr(ctx, x[0]) === null) {
@@ -464,34 +489,42 @@ export function nextReport(ctx, tsv = false) {
   ctx.out(`batch ${bid(ctx)}, approved at ${approvedAt(ctx)}\n`);
   ctx.out(awakeLine(ctx));
   const wait = claimOwner(ctx);
-  ctx.out('task | state | detail | pending question\n');
   // A202: a parked task is written PARKED (not "parked", not a running state) and the reason leads its detail; the pending question stays last
-  for (const r of rs) ctx.out(`${r.id} | ${r.state === 'parked' ? 'PARKED' : r.state} | ${r.detail === '' ? '-' : r.detail} | ${r.question === '' ? '-' : r.question}\n`);
+  const rowLine = (/** @type {{ id: string, state: string, detail: string, question: string }} */ r) => `${r.id} | ${r.state === 'parked' ? 'PARKED' : r.state} | ${r.detail === '' ? '-' : r.detail} | ${r.question === '' ? '-' : r.question}\n`;
+  const lim = limitRows(ctx, 'batch-next', rs, rowLine);
+  ctx.out(lim.head);
+  ctx.out('task | state | detail | pending question\n');
+  for (const r of lim.shown) ctx.out(rowLine(r));
+  ctx.out(lim.tail);
   const ci = ciPending(ctx);
   const open = rs.find((r) => r.state === 'open');
   if (wait !== '') {
-    ctx.out(`NEXT: wait (owned by pid ${wait})   (pid ${wait} is another live session; if it is yours, run the batch there or close it; do not start a second one. If that session is gone, ask again: a dead owner is taken over)\n`);
+    ctx.keep(`NEXT: wait (owned by pid ${wait})   (pid ${wait} is another live session; if it is yours, run the batch there or close it; do not start a second one. If that session is gone, ask again: a dead owner is taken over)\n`);
     return;
   }
   const cc = captured(ctx, () => CHECK_HANDLERS['commands-check'](ctx, []));
   if (cc.status === 0) {
     // A200: the approved summary named a proven commands proposal that is not written yet: writing it comes first, before any task starts
-    ctx.out(`NEXT: commands   (proofline doctor --apply-commands: ${cc.out.replace(/\n+$/, '')}; the batch approval covers writing exactly this proposal, and it must be written before the first task so every run gates on the project's own build, test and lint)\n`);
+    ctx.keep(`NEXT: commands   (proofline doctor --apply-commands: ${cc.out.replace(/\n+$/, '')}; the batch approval covers writing exactly this proposal, and it must be written before the first task so every run gates on the project's own build, test and lint)\n`);
   } else if (ci !== '') {
-    ctx.out(`NEXT: ci ${ci}   (agent.sh batch-ci ${ci}: the CI of its merge commit; red or no run in time: stop the batch)\n`);
+    ctx.keep(`NEXT: ci ${ci}   (agent.sh batch-ci ${ci}: the CI of its merge commit; red or no run in time: stop the batch)\n`);
   } else if (open) {
     const id = open.id; const act = open.detail;
-    if (act === 'run') ctx.out(`NEXT: run ${id}   (agent.sh worktree-add ${id}, then /proofline run ${id} with .agents/local/worktrees/${id} as the working folder)\n`);
+    if (act === 'run') ctx.keep(`NEXT: run ${id}   (agent.sh worktree-add ${id}, then /proofline run ${id} with .agents/local/worktrees/${id} as the working folder)\n`);
     else if (act === 'resume') {
       const rr = rroot(ctx, id);
       const where = relUnder(process.platform === 'win32' ? physical(ctx.root) : ctx.root, rr) ?? rr;
-      ctx.out(`NEXT: resume ${id}   (agent.sh next ${id}, in ${where === '' ? 'the main working tree' : where})\n`);
-    } else if (act.startsWith('cover ')) ctx.out(`NEXT: cover ${id} ${act.slice(6)}   (agent.sh batch-cover ${id} ${act.slice(6)})\n`);
-    else if (act === 'deliver cleanup') ctx.out(`NEXT: deliver ${id} cleanup ${open.question}   (pull request ${open.question} is merged but not recorded: agent.sh deliver-step ${id} cleanup ${open.question} records the merge and cleans up)\n`);
-    else if (act === 'deliver merged') ctx.out(`NEXT: deliver ${id} merged   (the user merged it on origin: agent.sh deliver-merged ${id} proves that from git, records the merge and cleans up the run and its worktree)\n`);
-    else if (act === 'deliver') ctx.out(`NEXT: deliver ${id}   (the whole delivery of the lead skill; the approval is covered by batch-cover ${id} delivery)\n`);
-  } else if (state === 'finished-parked') ctx.out('NEXT: finished   (parked or skipped tasks wait for the user: answer their questions or reopen the run, then /proofline batch continues)\n');
-  else ctx.out('NEXT: finished\n');
+      ctx.keep(`NEXT: resume ${id}   (agent.sh next ${id}, in ${where === '' ? 'the main working tree' : where})\n`);
+    } else if (act.startsWith('cover ')) ctx.keep(`NEXT: cover ${id} ${act.slice(6)}   (agent.sh batch-cover ${id} ${act.slice(6)})\n`);
+    else if (act === 'deliver cleanup') ctx.keep(`NEXT: deliver ${id} cleanup ${open.question}   (pull request ${open.question} is merged but not recorded: agent.sh deliver-step ${id} cleanup ${open.question} records the merge and cleans up)\n`);
+    else if (act === 'deliver merged') ctx.keep(`NEXT: deliver ${id} merged   (the user merged it on origin: agent.sh deliver-merged ${id} proves that from git, records the merge and cleans up the run and its worktree)\n`);
+    else if (act === 'deliver') ctx.keep(`NEXT: deliver ${id}   (the whole delivery of the lead skill; the approval is covered by batch-cover ${id} delivery)\n`);
+  } else if (state === 'finished-parked') {
+    // A358: a parked task with a recorded question is a wait for the user's answer, named on one line (the Stop hook and a goal read it)
+    const wq = rs.find((r) => r.state === 'parked' && r.question !== '' && r.detail !== 'awaiting merge');
+    if (wq) ctx.keep(`waiting for the user: ${wq.id}: ${wq.question.replace(/`/g, '').replace(/[\t\n\v\f\r]+/g, ' ').trim().slice(0, 120)}\n`);
+    ctx.keep('NEXT: finished   (parked or skipped tasks wait for the user: answer their questions or reopen the run, then /proofline batch continues)\n');
+  } else ctx.keep('NEXT: finished\n');
 }
 
 /** `batch-next [--tsv]`: read-only (but the owner claim), every role may read the digest. @param {Context} ctx @param {string[]} args */
@@ -510,18 +543,22 @@ export function batchStatus(ctx) {
   if (!(isFile(`${bd}/SUMMARY.md`) && isFile(`${bd}/order.tsv`))) { ctx.out('no batch planned (agent.sh batch-plan <ID...|all>)\n'); return 0; }
   ctx.out(`batch ${bid(ctx)}, approved at ${approvedAt(ctx)}\n`);
   ctx.out(awakeLine(ctx));
-  ctx.out('\ntask | result | PR | merge | park reason | pending question\n');
-  for (const r of derive(ctx)) {
+  const statusLine = (/** @type {{ id: string, state: string, detail: string, question: string, pr: string, epoch: string }} */ r) => {
     let s = r.state; let d = r.detail;
     if (s === 'open' || s === 'waiting') { s = 'pending'; d = ''; } else if (s === 'parked') s = 'PARKED'; // A202: a parked task never reads like a running or pending one
     const t = r.epoch === '' ? '' : fmtTs(r.epoch);
-    ctx.out(`${r.id} | ${s} | ${r.pr === '' ? '-' : r.pr} | ${t === '' ? '-' : t} | ${d === '' ? '-' : d} | ${r.question === '' ? '-' : r.question}\n`);
-  }
+    return `${r.id} | ${s} | ${r.pr === '' ? '-' : r.pr} | ${t === '' ? '-' : t} | ${d === '' ? '-' : d} | ${r.question === '' ? '-' : r.question}\n`;
+  };
+  const lim = limitRows(ctx, 'batch-status', derive(ctx), statusLine);
+  ctx.out(lim.head);
+  ctx.out('\ntask | result | PR | merge | park reason | pending question\n');
+  for (const r of lim.shown) ctx.out(statusLine(r));
+  ctx.out(lim.tail);
   ctx.out('\n');
   for (const r of derive(ctx)) {
     if (!hasRun(ctx, r.id)) continue;
     const note = unapprovedNote(ctx, `${rroot(ctx, r.id)}/.agents/runs/${r.id}`, r.id);
-    if (note !== '') ctx.out(`${note}\n`);
+    if (note !== '') ctx.keep(`${note}\n`);
   }
   // A291: what the knowledge step of a task proposed instead of asking (the user decides; nothing was written for it)
   const sug = rows(`${bd}/suggestions.tsv`).filter((f) => f.length >= 2 && f[0] !== '');
@@ -535,7 +572,7 @@ export function batchStatus(ctx) {
   }
   const fr = frictionShowText(ctx);
   if (fr !== null) ctx.out(fr); else ctx.out('no friction report\n');
-  ctx.out('\nresume: answer the open questions (or reopen a run), then run /proofline batch in a session; merged tasks are not run again.\n');
+  ctx.keep('\nresume: answer the open questions (or reopen a run), then run /proofline batch in a session; merged tasks are not run again.\n');
   return 0;
 }
 
@@ -557,6 +594,42 @@ function segmentOf(low, qn) {
     const seg = n ? s.slice(0, n.index) : s;
     if (tok === q) return seg;
   }
+}
+
+/** Does the lower-cased message say "all recommended"? @param {string} low */
+export function saysAllRecommended(low) {
+  const T = bytes('tümü'); const O = bytes('önerilen');
+  return new RegExp(`(all|every|hepsi|${T}|tumu)[^.]{0,20}(recommended|${O}|onerilen)|(recommended|${O}|onerilen)[^.]{0,12}(all|for all|hepsi|${T}|tumu)`).test(low);
+}
+/**
+ * The option letter a lower-cased user message gives to one pre-flight question (a row of lint.tsv), or '' when it answers none in a form this script understands or the
+ * letter is not one of the question's options. The one parser of `batch-answer` and of the check that a carried answer (A355) is still the user's answer to that question.
+ * @param {string} low @param {boolean} all @param {string[]} row
+ */
+export function answerLetter(low, all, row) {
+  const [qn, , qkind, , qopts, qrec] = row;
+  const O = bytes('önerilen');
+  const seg = segmentOf(low, qn);
+  let l = '';
+  if (seg !== '') {
+    const t = seg.replace(/^[ :.)=,-]*/, '');
+    const one = t.replace(new RegExp(`^(option|answer|choose|${bytes('seçenek')}|secenek) *`), '').replace(/[ ,.;)(-]*$/, '');
+    if (/^[a-e]$/.test(one)) l = one;
+    if (l === '') {
+      if (qkind === 'split') {
+        const BO = bytes('bölme'); const BOL = bytes('böl'); const HI = bytes('hayır');
+        if (new RegExp(`proceed without splitting|do not split|dont split|don.t split|no split|(^|[^a-z])(${BO}|bolme)([^a-z]|$)|${bytes('bölmeden')}|bolmeden`).test(t)) l = 'b';
+        else if (new RegExp(`^(no|${HI}|hayir)([^a-z]|$)`).test(t)) {
+          // a leading "no" that also says to split ("no problem, split it") is ambiguous: left unanswered, asked again at freeze
+          l = new RegExp(`(^|[^a-z])(split|${BOL}|bol)`).test(t) ? '' : 'b';
+        } else if (new RegExp(`(^|[^a-z])(split|${BOL}|bol|yes|evet|recommended|${O}|onerilen)([^a-z]|$)`).test(t) && !NEG_RE.test(t)) l = 'a';
+      } else if (new RegExp(`^(recommended|your recommendation|${O}|onerilen|yes|evet|ok|okay|keep)([^a-z]|$)`).test(t) && !NEG_RE.test(t)) l = qrec;
+      // question c of class: "standard" or "complex" in words
+      if (l === '' && qkind === 'class' && t.startsWith('standard')) l = 'b';
+    }
+  } else if (all) l = qrec;
+  if (l === '') return '';
+  return qopts.includes(`${l})`) ? l : '';
 }
 
 /** `batch-answer` (A200): record the user's answers from their newest captured message that is newer than the summary and not used by another answer. @param {Context} ctx */
@@ -587,32 +660,12 @@ export function batchAnswer(ctx) {
   }
   if (pick === '') fail("batch: no captured user message since the summary answers a question (the user answers Q1, Q2 ... or says 'all recommended'; then run this again)");
   const low = asciiLower(rd(`${hist}/${Buffer.from(pick, 'latin1').toString('utf8')}`)).replace(/\n/g, ' ').replace(/ +/g, ' ');
-  const T = bytes('tümü'); const O = bytes('önerilen');
-  const all = new RegExp(`(all|every|hepsi|${T}|tumu)[^.]{0,20}(recommended|${O}|onerilen)|(recommended|${O}|onerilen)[^.]{0,12}(all|for all|hepsi|${T}|tumu)`).test(low);
+  const all = saysAllRecommended(low);
   let count = 0;
   for (const row of textLines(rd(`${bd}/lint.tsv`)).map((l) => l.split('\t'))) {
-    const [qn, qid, qkind, , qopts, qrec, qparam] = row;
-    const seg = segmentOf(low, qn);
-    let l = '';
-    if (seg !== '') {
-      const t = seg.replace(/^[ :.)=,-]*/, '');
-      const one = t.replace(new RegExp(`^(option|answer|choose|${bytes('seçenek')}|secenek) *`), '').replace(/[ ,.;)(-]*$/, '');
-      if (/^[a-e]$/.test(one)) l = one;
-      if (l === '') {
-        if (qkind === 'split') {
-          const BO = bytes('bölme'); const BOL = bytes('böl'); const HI = bytes('hayır');
-          if (new RegExp(`proceed without splitting|do not split|dont split|don.t split|no split|(^|[^a-z])(${BO}|bolme)([^a-z]|$)|${bytes('bölmeden')}|bolmeden`).test(t)) l = 'b';
-          else if (new RegExp(`^(no|${HI}|hayir)([^a-z]|$)`).test(t)) {
-            // a leading "no" that also says to split ("no problem, split it") is ambiguous: left unanswered, asked again at freeze
-            l = new RegExp(`(^|[^a-z])(split|${BOL}|bol)`).test(t) ? '' : 'b';
-          } else if (new RegExp(`(^|[^a-z])(split|${BOL}|bol|yes|evet|recommended|${O}|onerilen)([^a-z]|$)`).test(t) && !NEG_RE.test(t)) l = 'a';
-        } else if (new RegExp(`^(recommended|your recommendation|${O}|onerilen|yes|evet|ok|okay|keep)([^a-z]|$)`).test(t) && !NEG_RE.test(t)) l = qrec;
-        // question c of class: "standard" or "complex" in words
-        if (l === '' && qkind === 'class' && t.startsWith('standard')) l = 'b';
-      }
-    } else if (all) l = qrec;
+    const [qn, qid, qkind, , , , qparam] = row;
+    const l = answerLetter(low, all, row);
     if (l === '') continue;
-    if (!qopts.includes(`${l})`)) continue;
     const param = qkind === 'split' && l === 'b' ? qparam : '-';
     appendFileSync(`${bd}/answers.tsv`, `${b}\t${qid}\t${qn}\t${qkind}\t${l}\t${param}\t${pick}\n`);
     count++;
@@ -620,6 +673,92 @@ export function batchAnswer(ctx) {
   }
   if (count === 0) fail(`batch: the user's message ${pick} answers no question in a form this script understands (letters after the question number, or 'all recommended'); the unanswered questions are asked again at freeze`);
   appendFileSync(`${pd}/consumed`, `${pick}\n`);
+  return 0;
+}
+
+// ---- the pre-flight questions in the runtime's option UI (A381, issue 338 U1; the run questions are A367) -----------------------------------------------------
+
+/** The pre-flight kinds that are approvals, never answered by a click (A381 review). */
+export const UI_NEVER_KINDS = ['accept', 'known'];
+/** The Codex question id of a pre-flight question (`Q1` gives `batch_q1`). @param {string} qn */
+export const batchQid = (qn) => `batch_${asciiLower(qn)}`;
+
+/**
+ * The option-UI input of one pre-flight question (a row of lint.tsv), derived from the row alone (nothing else is stored): the question `Q1 (ID, kind): <text>`, the header
+ * `Batch Q1`, one option per lettered option with the label `a` (`a (recommended)` for the recommended one) and the option text as its description. Null when the row has
+ * fewer than 2 or more than 4 options or an option is not lettered. Real text (not bytes). @param {string[]} row
+ * @returns {import('./answerforms.mjs').AskSpec | null}
+ */
+export function batchAskSpec(row) {
+  const [qn, qid, qkind, qtext, qopts] = row;
+  if (!/^Q[0-9]+$/.test(qn ?? '') || (qopts ?? '') === '') return null;
+  // never offered: the acceptance of the expected findings and rationales (kind accept) and a known-issue question (kind known) are approvals, read only from the user's typed
+  // message (acceptGiven, batchAcceptGiven); an option that asks for the user's own words ("say which in your answer") cannot be given by a click
+  if (UI_NEVER_KINDS.includes(qkind) || /in your answer/.test(qopts)) return null;
+  const parts = qopts.split('|');
+  if (parts.length < 2 || parts.length > 4) return null;
+  /** @type {Array<{ label: string, description: string }>} */ const options = [];
+  for (const p of parts) {
+    const m = /^([a-e])\) (.*)$/.exec(p);
+    if (!m) return null;
+    const rec = / \[recommended\]$/.test(m[2]);
+    const desc = utf8Text(m[2].replace(/ \[recommended\]$/, '')).trim();
+    if (desc === '' || options.some((o) => o.label.startsWith(m[1]))) return null;
+    options.push({ label: rec ? `${m[1]} (recommended)` : m[1], description: [...desc].slice(0, 200).join('') });
+  }
+  const q = utf8Text(`${qn} (${qid}, ${qkind}): ${qtext}`).replace(/\s+/g, ' ').trim();
+  return { questions: [{ question: [...q].slice(0, 500).join(''), header: `Batch ${qn}`.slice(0, 12), multiSelect: false, options }] };
+}
+
+/** The ask lines of the pre-flight questions that are still asked (printed after the summary, never part of it, so the approval digest is unchanged). @param {string[][]} lintRows @param {Set<string>} skip question numbers carried over */
+export function batchAskLines(lintRows, skip) {
+  let s = '';
+  for (const r of lintRows) {
+    if (skip.has(r[0])) continue;
+    const spec = batchAskSpec(r);
+    if (spec === null) continue;
+    s += `ask=${bytes(JSON.stringify(spec))}\nask-codex=${bytes(JSON.stringify(codexAsk(spec, batchQid(r[0]))))}\n`;
+  }
+  return s === '' ? '' : `pre-flight questions in the option UI (A381): the approval of the batch is never a click; relay the summary and its approval question as written\n${s}ask-use: ${ASK_USE}\n\n`;
+}
+
+/**
+ * `batch-answer --ui` (A381): the user's selection in the runtime's option UI for ONE pre-flight question, handed over by the PostToolUse hook in process (a command line has
+ * no such hand-over, so the lead typing it is refused). It is recorded only when the tool input is exactly the block derived from a pre-flight question of the batch in force
+ * (text, header, labels, descriptions, order; for Codex the id too), the batch was planned in the session that holds the selection, the tool call id is fresh, the question
+ * has no answer for this batch yet and the result holds one answer: a label, or a typed text the `batch-answer` parser reads as one option of THAT question.
+ * @param {Context} ctx
+ */
+export function batchAnswerUi(ctx) {
+  requireLead(ctx);
+  const given = /** @type {{ uiAnswer?: { runtime?: string, session: string, toolUseId: string, input: unknown, response: unknown } }} */ (ctx.io).uiAnswer;
+  if (!given) fail("batch: a selection of the option UI is recorded only by the runtime hook (nothing is recorded); after the user's written reply run agent.sh batch-answer");
+  const bd = bdOf(ctx);
+  if (!(isFile(`${bd}/lint.tsv`) && isFile(`${bd}/SUMMARY.md`))) fail('batch: no batch plan to answer (nothing is recorded)');
+  const runtime = given.runtime ?? 'claude';
+  /** @type {{ row: string[], spec: import('./answerforms.mjs').AskSpec } | null} */ let hit = null;
+  for (const row of rows(`${bd}/lint.tsv`)) { const spec = batchAskSpec(row); if (spec !== null && sameUiAsk(runtime, given.input, spec, batchQid(row[0]))) { hit = { row, spec }; break; } }
+  if (hit === null) fail('batch: the question the user was shown is not a pre-flight question of this batch exactly as derived, or it is one that is never answered by a click (an acceptance, a known issue, an option that needs the user\'s own words; nothing is recorded)');
+  const [qn, qid, qkind, , , , qparam] = hit.row;
+  if (UI_NEVER_KINDS.includes(qkind)) fail(`batch: ${qn} is an approval (${qkind}): it is recorded only from the user's typed message (nothing is recorded)`);
+  const asked = rd(`${bd}/ask-session`).replace(/\n$/, '');
+  if (asked === '' || safeSession(asked) !== safeSession(given.session)) fail(`batch: ${qn} was not asked by the session that holds this selection (nothing is recorded)`);
+  if (typeof given.toolUseId !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(given.toolUseId)) fail('batch: the selection has no tool call id (nothing is recorded)');
+  const pd = sharedDirOf(ctx, 'prompts');
+  const used = `ui:${given.toolUseId}`;
+  if (textLines(rd(`${pd}/consumed`)).includes(used)) fail(`batch: this tool call (${given.toolUseId}) already recorded an answer`);
+  const b = bid(ctx);
+  if (rows(`${bd}/answers.tsv`).some((f) => f[0] === b && f[2] === qn)) fail(`batch: ${qn} is already answered for this batch (nothing is recorded)`);
+  const picked = uiPick(runtime, given.response, hit.spec, batchQid(qn));
+  if (picked === null) fail('batch: the tool result holds no answer to this question (cancelled, refused, an error or another question; nothing is recorded)');
+  const opt = hit.spec.questions[0].options.find((o) => o.label === picked);
+  const l = opt !== undefined ? opt.label.charAt(0) : answerLetter(asciiLower(`${qn} ${bytes(picked)}`).replace(/\n/g, ' ').replace(/ +/g, ' '), false, hit.row);
+  if (l === '') fail(`batch: the answer to ${qn} is not one of its options in a form this script understands (nothing is recorded; it is asked again at freeze)`);
+  const param = qkind === 'split' && l === 'b' ? qparam : '-';
+  appendFileSync(`${bd}/answers.tsv`, `${b}\t${qid}\t${qn}\t${qkind}\t${l}\t${param}\t${used}\tsource=ui\tanswered_by=user\n`);
+  mkdirSync(pd, { recursive: true });
+  appendFileSync(`${pd}/consumed`, `${used}\n`);
+  ctx.out(`batch: ${qn} (${qid}, ${qkind}): option ${l} recorded from the user's selection in the option UI (${given.toolUseId})\n`);
   return 0;
 }
 
@@ -762,8 +901,8 @@ export function batchCover(ctx, args) {
   if (kind === 'mutation_budget') {
     let cap = ctx.config().get('batch.mutation_budget_cap', '40');
     if (!/^[0-9]+$/.test(cap)) cap = '40';
-    const n = planTestAcs(rd(`${runDir(ctx, id)}/PLAN.md`));
-    if (!(n <= Number(cap))) fail(`mutation budget: PLAN ## Tests names ${n} criteria, above the batch cap ${cap}: not covered by the batch approval`);
+    const n = mutantNeedFor(ctx, id);
+    if (!(n <= Number(cap))) fail(`mutation budget: PLAN needs a mutation budget of ${n} (criteria or ## Test review budget), above the batch cap ${cap}: not covered by the batch approval`);
     batchRecord(ctx, id, kind, rq, bh, '', cap);
   } else batchRecord(ctx, id, kind, rq, bh);
   return 0;
@@ -773,7 +912,7 @@ export function batchCover(ctx, args) {
 export const BATCH_HANDLERS = {
   'batch-next': batchNext,
   'batch-status': (ctx) => batchStatus(ctx),
-  'batch-answer': (ctx) => batchAnswer(ctx),
+  'batch-answer': (ctx, args) => (args[0] === '--ui' ? batchAnswerUi(ctx) : batchAnswer(ctx)),
   'batch-answers': batchAnswers,
   'batch-awake': (ctx) => batchAwake(ctx),
   'batch-park': batchPark,

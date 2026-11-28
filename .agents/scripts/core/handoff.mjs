@@ -4,8 +4,10 @@
 // effective tier record. Messages, ordering of the checks and the writes are those of agent.sh 0.0.47 (the freeze consumes approvals, so does this).
 import { buildRecord } from './buildrecord.mjs';
 import { sha256 } from './hash.mjs';
+import { now } from './clock.mjs';
 import { planVerificationCommands } from './resultutil.mjs';
 import { measureRequired, measureRun, realRunner } from './testmeasure.mjs';
+import { controlPlaneGreen } from './greenrun.mjs';
 import { verifyCommandTimeout } from './timeouts.mjs';
 import { tmpdir } from 'node:os';
 import { lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -17,15 +19,18 @@ import { hashFile } from './fingerprint.mjs';
 import { approvedMeasureTargets, evidenceRepairCovers } from './evidencerepair.mjs';
 import { planTestsWithoutDurationOf } from './testreview.mjs';
 import { ensurePlanningWindow } from './planningattest.mjs';
-import { fixRoundsUsed, gateStatus, maxFixRounds, patchManifest, requiredGates, taskPatchFingerprint, verifyLifecycleGates, verifyMutationOwnership, verifyRequiredGates } from './gates.mjs';
+import { settleSpecialists } from './specialists.mjs';
+import { fixRoundsUsed, gateStatus, maxFixRounds, testReviewCap, testReviewCapReason, testReviewClock, testReviewMinutesCap, testReviewRounds, patchManifest, reopenedFindings, requiredGates, taskPatchFingerprint, verifyLifecycleGates, verifyMutationOwnership, verifyRequiredGates } from './gates.mjs';
 import { git } from './git.mjs';
 import { languageFailText, languageScanFiles } from './language.mjs';
-import { verifySeal } from './ledger.mjs';
+import { ledgerAppend, verifySeal } from './ledger.mjs';
+import { askQuestion } from './questions.mjs';
 import { enforceTaskBranch, ledgerIf, setRunValue } from './lifecycle.mjs';
-import { led, must } from './lifeutil.mjs';
+import { fieldFromText, justificationOk, led, must, readStdin } from './lifeutil.mjs';
 import { BUILD_STEP, buildRecordMissing, buildRecordUnmakeable, fixAllowedPaths, fixScopeSiblings, fixScopeUnion, latestFindingFile, scopeEntryPaths } from './next.mjs';
 import { planMigrationShape, taskDefectError, taskDefectFixes } from './plancheck.mjs';
 import * as proc from './proc.mjs';
+import { applyApprovedBudget } from './gatecmd.mjs';
 import { fileText, gateField, gatesEnforced, ledgerLines, ledgerRows, sectionKeyPresent, sectionValue, textLines, validTaskId } from './records.mjs';
 import { requireRun, runDir } from './runs.mjs';
 import { pathMatches } from './scope.mjs';
@@ -113,8 +118,8 @@ function tmpRoots(ctx, t) {
 
 /**
  * A327: the one scratch worktree the control plane removes itself: the evidence worktree a review role of THIS run makes, named by the role texts `$TMPDIR/verify-<ID>` or `$TMPDIR/verify-<ID>.<focus>` (a dot cannot occur in a task id, so run `LC` never matches the worktree of run `LC-2`),
- * a direct child of the temp folder, detached, with no local change and no untracked file. Anything else (another name, a branch, a dirty tree, a lock, a user's worktree) stays a blocker.
- * The removal is `git worktree remove` WITHOUT --force, so a locked or modified worktree is refused by git as well.
+ * a direct child of the temp folder and detached; since A357 a dirty one is removed too (the trials change it). Anything else (another name, a branch, a lock, a user's worktree) stays a blocker.
+ * The removal is `git worktree remove --force` (one force: git still refuses a locked worktree).
  * @param {Context} ctx @param {string} id @param {string} t the temp folder @param {string} p the worktree path as git lists it
  */
 function removeRunOwnedScratch(ctx, id, t, p) {
@@ -128,9 +133,9 @@ function removeRunOwnedScratch(ctx, id, t, p) {
     if (!isUnlinkedFolder(p)) return false;
   } catch { return false; }
   if (git(ctx, ['-C', p, 'symbolic-ref', '-q', 'HEAD']).status === 0) return false;
-  const st = git(ctx, ['-C', p, 'status', '--porcelain', '--untracked-files=all']);
-  if (st.status !== 0 || st.out !== '') return false;
-  return git(ctx, ['worktree', 'remove', p]).status === 0;
+  // A357: the mutation trials of a review role leave changes in its evidence worktree (that is what the worktree is for): a dirty one is removed too, with a single --force (git
+  // still refuses a LOCKED worktree and a path it does not know); the changes are the trial's, the evidence is in the role's report and results
+  return git(ctx, ['worktree', 'remove', '--force', p]).status === 0;
 }
 
 /**
@@ -215,13 +220,38 @@ export function verifyFixBound(ctx, id) {
   if (bad !== '') fail(`fix changed paths outside the finding's fix_scope (${f.slice(f.lastIndexOf('/') + 1)}):${bad}\nallowed fix paths (finding paths plus frozen plan scope paths sharing an acceptance criterion with them):\n${fixAllowedPaths(ctx, id, dir).map((p) => `  ${p}`).join('\n')}\na path the plan never scoped needs the user's scope approval: the lead asks (agent.sh ask, D13 block), then amends PLAN.md and runs agent.sh refreeze`);
 }
 
+/**
+ * A359: the test review loop is bounded by the plan (`## Test review budget` rounds, else test_trust.review_rounds). At the cap the gate stays failed and the run stops with one line;
+ * the user's decision is asked once per round count through the question mechanism. A379: the minutes cap (`minutes`, else test_trust.review_minutes) closes the loop the same way,
+ * counted by the control plane's clock from the loop's first recorded test review dispatch; asked once per round count and minutes cap.
+ * @param {Context} ctx @param {string} id @param {string} dir
+ */
+function testReviewCapStop(ctx, id, dir) {
+  const t = now().epoch;
+  const why = testReviewCapReason(ctx, dir, id, t);
+  if (why === '') return;
+  const used = testReviewRounds(ctx, dir);
+  const cap = testReviewCap(ctx, dir); const mcap = testReviewMinutesCap(ctx, dir);
+  const mins = Math.floor(testReviewClock(ctx, dir, t).seconds / 60);
+  const key = why === 'rounds' ? `rounds=${used}` : `minutes=${mcap} rounds=${used}`;
+  const state = why === 'rounds' ? `after ${used} rounds (cap ${cap})` : `after ${mins} minutes since the first test review dispatch of this loop (cap ${mcap} minutes; ${used} of ${cap} rounds)`;
+  if (!ledgerRows(ctx, dir, 'test-review-cap').some((r) => r.detail === key)) {
+    askQuestion(ctx, id, `QUESTIONS:\n1. test review cap reached: REVIEW_TESTS still fails ${state}. What now?\n   options: (a) continue with a larger cap (amend PLAN ## Test review budget ${why === 'rounds' ? 'rounds' : 'minutes'}, one scope approval); (b) accept the residual survivors in writing, naming each mutant (a waiver of those specific mutants; SECURITY and SECRETS are never waived); (c) stop the run\n   recommended: none (the user decides)\n`);
+    ledgerAppend(dir, ctx.role, 'test-review-cap', '-', '-', key);
+    ctx.forget('file:');
+  }
+  fail(`test review cap reached (${why === 'rounds' ? `${used} rounds, cap ${cap}` : `${mins} minutes, cap ${mcap} minutes`}): REVIEW_TESTS still fails; the question for the user is recorded ('agent.sh questions ${id}')`);
+}
+
 /** `reopen_for_fix ID` @param {Context} ctx @param {string} id */
 function reopenForFix(ctx, id) {
   const dir = runDir(ctx, id);
+  testReviewCapStop(ctx, id, dir);
   let any = false;
   for (const g of requiredGates(ctx, dir)) if (gateStatus(ctx, dir, id, g) === 'fail') any = true;
-  if (!any) fail('no open gate finding on the current content: nothing to fix, and a run does not return to IMPLEMENTING without one');
-  const used = fixRoundsUsed(ctx, dir); const max = maxFixRounds(ctx);
+  // B4 (A353): after a terminal reopen the findings recorded before it still count for the unchanged content (no gate is dispatched only to record them again)
+  if (!any && reopenedFindings(ctx, dir, id).length === 0) fail('no open gate finding on the current content: nothing to fix, and a run does not return to IMPLEMENTING without one');
+  const used = fixRoundsUsed(ctx, dir); const max = maxFixRounds(ctx, dir);
   if (!(used <= max)) fail(`fix rounds exhausted (${used} failing rounds, max_fix_rounds ${max}): end the run with 'agent.sh terminate ${id} FAILED' (a refreeze with a new budget needs the user's 'budget' approval)`);
   setRunValue(ctx, id, 'handoff', 'implemented_patch_sha256', 'PENDING');
   setRunValue(ctx, id, 'handoff', 'code_done_patch_sha256', 'PENDING');
@@ -243,6 +273,8 @@ function testMeasureAtImplemented(ctx, id, patch) {
   if (ledgerRows(ctx, dir, 'test-measure-block').some((r) => r.detail === token)) {
     fail('IMPLEMENTED blocked: the new tests were found unstable on exactly this content (the ledger records it). A second run on the same tree proves nothing: change the content (fix the test, then commit or edit) and record IMPLEMENTED again');
   }
+  // A358 (B9): the control plane runs the plan-listed commands once itself and records the plan-named tests' durations; only a failing listed command refuses here
+  const controlGreen = controlPlaneGreen(ctx, id, patch);
   // A325: a plan-named test with no recorded duration would be a blocking REVIEW_TESTS finding after every other gate was spent; refuse it here, before anything is measured or recorded, back to the implementer
   // (only a `- measure:` exception the user approved, A285, excuses a test: the same decision the review uses)
   if (measureRequired(ctx, id)) {
@@ -254,7 +286,7 @@ function testMeasureAtImplemented(ctx, id, patch) {
     const wrongWording = absent.length > 0 ? ` NOTE: ${absent.map((n) => `"${n}"`).join(', ')} is not found as text in the files this task changed. If re-recording GREEN with the project test command (or a plan-listed command) still produces no duration for ${absent.length === 1 ? 'this name' : 'these names'}, the plan wording is probably wrong (a ## Tests bullet must start with the quoted test name, as the test file titles it, before the dash; a code span or a sentence is not a name). Remedy, from IMPLEMENTING: write amendments/<NNN>.md, edit PLAN.md so the bullet quotes the real test title, run agent.sh refreeze ${id} <NNN>.md; the new plan hash voids the worker evidence, so record RED and GREEN again, then IMPLEMENTED. The GREEN rerun applies only after a REVIEW_TESTS failure` : '';
     if (lacking.length > 0) fail(`IMPLEMENTED blocked: the plan names ${lacking.map((n) => `"${n}"`).join(', ')} and no recorded GREEN duration matches. Back to the implementer: re-run the plan-listed Verification command (or the project test command) and re-record GREEN with the duration of EVERY plan-named test read from the real output (agent.sh worker-evidence ${id} GREEN pass), then record IMPLEMENTED again. In a fix round for a REVIEW_TESTS finding of exactly this kind, with the tree unchanged, agent.sh worker-evidence ${id} GREEN rerun does the re-recording (the control plane runs the plan-listed commands and reads the durations itself)${wrongWording}`);
   }
-  const m = measureRun(ctx, id, { runner: realRunner(ctx, verifyCommandTimeout(ctx.config())) });
+  const m = measureRun(ctx, id, { runner: realRunner(ctx, verifyCommandTimeout(ctx.config())), controlGreen });
   for (const f of m.budgetFindings) ctx.err(`finding: ${f}\n`);
   for (const r of m.retries) ctx.err(`note: the project's own configuration retries a test (reported, proofline never retries): ${r}\n`);
   for (const c of m.supersededBy) ctx.err(`note: superseded: the earlier GREEN command \`${c.command}\` is not plan-listed or pinned, but later GREEN records (${c.by.join(', ')}) with an allowed command give a duration to every test it claimed (A336)\n`);
@@ -341,12 +373,35 @@ export function requireTaskDefects(ctx, id) {
   if (e !== '') fail(`TASK.md ## Pre-existing defects (A105): ${e}. List each defect the request does not ask for as '- <path:symbol>: <what> -- decision: report' (left unchanged, named in the completion report); 'decision: fix' only when the user asked for it in their own words, and then the user's scope approval ('agent.sh request-approval ${id} scope') is needed. A delegated answer such as 'use your recommended option' never makes a defect fix requested`);
 }
 
-/** `record_handoff ID PHASE` @param {Context} ctx @param {string} id @param {string} phase */
-export function recordHandoff(ctx, id, phase) {
+/**
+ * B4 (A353) `handoff ID IMPLEMENTED --re-review` (the lead; the reason on stdin): the run goes back to IMPLEMENTED on the very tree a gate rejected, so the gate can review it again without a code change (the finding was
+ * judged wrong, or only evidence or a non-code input changed). Nothing is skipped: the handoff checks all hold, only the "a fix must change the tree" bound is replaced by this form, which needs a recorded finding on
+ * unchanged content, a reason of at least 20 characters, and is allowed once per finding record (a second look at the same finding needs a change). The sealed ledger row of the handoff names the finding and the reason.
+ * @param {Context} ctx @param {string} id @param {string} dir @param {string} current @param {string} patch @returns {string} the detail of the ledger row
+ */
+function reReviewCheck(ctx, id, dir, current, patch) {
+  if (!gatesEnforced(ctx, dir)) fail('--re-review needs the lifecycle_gates policy');
+  if (current !== 'IMPLEMENTING') fail(`--re-review returns an IMPLEMENTING run to IMPLEMENTED on an unchanged tree (the handoff is ${current}; in IMPLEMENTED a gate can simply be recorded again)`);
+  const f = latestFindingFile(ctx, dir);
+  if (f === '') fail('--re-review: the run holds no recorded finding to review again');
+  const name = f.slice(f.lastIndexOf('/') + 1);
+  if (patch !== gateField(ctx, f, 'patch_sha256')) fail(`--re-review: the tree changed since the finding in ${name}; run 'agent.sh handoff ${id} IMPLEMENTED' without --re-review`);
+  const reason = fieldFromText(readStdin(), 'reason');
+  if (!justificationOk(reason)) fail("--re-review requires a specific 'reason:' on stdin (>=20 chars: why the same tree deserves another review)");
+  testReviewCapStop(ctx, id, dir);
+  const used = fixRoundsUsed(ctx, dir); const max = maxFixRounds(ctx, dir);
+  if (used + 1 > max) fail(`--re-review counts as a fix round and the rounds are used (${used} of max_fix_rounds ${max}): a further review of the same tree needs a change of the tree, or end the run with 'agent.sh terminate ${id} FAILED'`);
+  if (ledgerRows(ctx, dir, 'handoff:IMPLEMENTED').some((r) => r.detail.includes(`re-review finding=${name} `))) fail(`--re-review was already used for ${name}: a second review of the same finding needs a change of the tree`);
+  return `re-review finding=${name} reason=${reason.replace(/[\n\r]/g, ' ').slice(0, 200)}`;
+}
+
+/** `record_handoff ID PHASE` @param {Context} ctx @param {string} id @param {string} phase @param {boolean} [reReview] */
+export function recordHandoff(ctx, id, phase, reReview = false) {
   requireRun(ctx, id);
   const dir = runDir(ctx, id);
   enforceTaskBranch(ctx, id); requireOpenRun(ctx, id);
   if (!['IMPLEMENTING', 'IMPLEMENTED', 'CODE_DONE', 'DONE'].includes(phase)) fail('invalid handoff phase');
+  if (reReview && phase !== 'IMPLEMENTED') fail('--re-review belongs to handoff IMPLEMENTED only');
   const allowKnowledge = phase === 'DONE';
   must(freshness(ctx, id));
   must(verifyScope(ctx, id, allowKnowledge));
@@ -367,6 +422,7 @@ export function recordHandoff(ctx, id, phase) {
       break;
     case 'IMPLEMENTED':
       if (current !== 'IMPLEMENTING' && current !== 'IMPLEMENTED') illegal();
+      if (current === 'IMPLEMENTING') settleSpecialists(ctx, id, 'close');   // B2/B11: a running specialist is named; a window whose close timed out is closed here
       verifyClassification(ctx, id);
       dbGuardCheck(ctx, id);
       verifyDebugResult(ctx, id);
@@ -376,9 +432,10 @@ export function recordHandoff(ctx, id, phase) {
         throw e;
       }
       testMeasureAtImplemented(ctx, id, patch);
+      if (gatesEnforced(ctx, dir)) applyApprovedBudget(ctx, id);   // A359
       ensurePlanningWindow(ctx, dir, id);
       verifyMutationOwnership(ctx, dir, id, true);
-      verifyFixBound(ctx, id);
+      if (reReview) detail = reReviewCheck(ctx, id, dir, current, patch); else verifyFixBound(ctx, id);
       buildRecordAuto(ctx, id);
       setRunValue(ctx, id, 'handoff', 'implemented_patch_sha256', patch);
       setRunValue(ctx, id, 'handoff', 'code_done_patch_sha256', 'PENDING');
@@ -395,6 +452,7 @@ export function recordHandoff(ctx, id, phase) {
         verifyRequiredGates(ctx, dir, id, 'reuse', 'CODE_DONE blocked');
       }
       setRunValue(ctx, id, 'handoff', 'code_done_patch_sha256', patch);
+      settleSpecialists(ctx, id, 'clean');   // B2: a window file of a stopped specialist is stale now
       break;
     default: // DONE
       if (current !== 'CODE_DONE' && current !== 'DONE') illegal();

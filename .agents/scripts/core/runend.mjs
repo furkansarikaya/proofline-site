@@ -23,9 +23,11 @@ import * as proc from './proc.mjs';
 import { fileText, gatesEnforced, ledgerLines, ledgerRows, sectionKeyPresent, sectionValue, textLines } from './records.mjs';
 import { requireRun, runDir } from './runs.mjs';
 import { asciiLower } from './shellglob.mjs';
+import { pipelineClass } from './signals.mjs';
 import { hookTime } from './commands/hookcmds.mjs';
 import { freshness, verifyHandoff, verifyKnowledgeScope } from './commands/verify.mjs';
 import { statusBlockUpdate } from './statusblock.mjs';
+import { pruneEmptyRunFolders } from './tidy.mjs';
 import { leadToolsRecord } from './leadlog.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 
@@ -53,7 +55,7 @@ export function metricsJson(ctx, a) {
   const s = (/** @type {string | undefined} */ v) => { const t = (v ?? '').replace(/[^A-Za-z0-9._+:-]/g, ''); return t === '' || t === '-' ? 'null' : `"${t}"`; };
   const n = (/** @type {string | undefined} */ v) => (v === undefined || !/^[0-9]+$/.test(v) ? 'null' : v);
   const g = (/** @type {number} */ i) => a[i];
-  const line = `{"schema":"proofline.metrics/1","kind":${s(g(0))},"time":"${now().iso}","task":${s(g(1))},"role":${s(g(2))},"focus":${s(g(3))},"gate":${s(g(4))},"runtime":${s(g(5))},"model":${s(g(6))},"duration_s":${n(g(7))},"tokens_in":${n(g(8))},"tokens_out":${n(g(9))},"tokens_total":${n(g(10))},"turns":${n(g(11))},"retries":${n(g(12))},"delegations":${n(g(13))},"fix_rounds":${n(g(14))},"result":${s(g(15))},"size":${s(g(16))},"scope_paths":${n(g(17))}}\n`;
+  const line = `{"schema":"proofline.metrics/1","kind":${s(g(0))},"time":"${now().iso}","task":${s(g(1))},"role":${s(g(2))},"focus":${s(g(3))},"gate":${s(g(4))},"runtime":${s(g(5))},"model":${s(g(6))},"duration_s":${n(g(7))},"tokens_in":${n(g(8))},"tokens_out":${n(g(9))},"tokens_total":${n(g(10))},"turns":${n(g(11))},"retries":${n(g(12))},"delegations":${n(g(13))},"fix_rounds":${n(g(14))},"result":${s(g(15))},"size":${s(g(16))},"scope_paths":${n(g(17))}${g(18) === undefined ? '' : `,"class":${s(g(18))}`}}\n`;
   try { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, latin1Buf(line), { flag: 'a' }); } catch { /* best effort */ }
 }
 
@@ -78,7 +80,7 @@ export function metricsRun(ctx, id, outcome) {
     } }
   size = size.replace(/[^A-Za-z0-9 ._-]/g, '').slice(0, 16).replace(/ /g, '').replace(/[a-z]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 32));
   const sp = sectionValue(ctx, dir, 'freeze', 'scope_paths').split(',').filter((x) => x !== '').length;
-  metricsJson(ctx, ['run', id, 'lead', '-', '-', runtime, '-', dur, '-', '-', '-', '-', '-', String(deleg), fr, outcome, size, String(sp)]);
+  metricsJson(ctx, ['run', id, 'lead', '-', '-', runtime, '-', dur, '-', '-', '-', '-', '-', String(deleg), fr, outcome, size, String(sp), pipelineClass(ctx, dir)]);
   leadToolsRecord(ctx, id);   // A258: the lead's own session log, one snapshot (best effort, never throws)
   try { hookTime(ctx, [id]); } catch { /* 2>/dev/null || : */ }
   const mark = ctx.chunks.length;
@@ -105,7 +107,7 @@ export function terminateRun(ctx, id, outcome) {
   if (!justificationOk(reason)) fail('terminate requires a specific reason (>=20 chars)');
   if (!justificationOk(evidence)) fail('terminate requires the evidence behind it (>=20 chars: the failing gate records, the failing command and its output)');
   if (outcome === 'FAILED') {
-    const used = fixRoundsUsed(ctx, dir); const max = maxFixRounds(ctx);
+    const used = fixRoundsUsed(ctx, dir); const max = maxFixRounds(ctx, dir);
     if (!(used > max)) fail(`FAILED requires the fix rounds to be exhausted (${used} failing rounds, max_fix_rounds ${max}); use BLOCKED for an environment/tooling/external blocker`);
   }
   const prev = sectionValue(ctx, dir, 'execution', 'state');
@@ -170,7 +172,7 @@ export function archiveRun(ctx, id, runPath) {
 
 // ---- cleanup ------------------------------------------------------------------------------------------------------------------------
 
-const SB_KEYS = 'run type class stage event updated branch start_commit runtime session question answer park failure pr ci delivered_commit estimate duration tokens look_at known_issues'.split(' ');
+const SB_KEYS = 'run type class stage event updated branch start_commit runtime session question answer park failure pr ci delivered_commit estimate duration tokens look_at known_issues codex_sandbox'.split(' ');
 const reStatusKey = new RegExp(`^- (${SB_KEYS.join('|')}): `);
 
 /** `sb_strip ID` over a text: the status section of the task, when it is only the control plane's own block. @param {string} id @param {string} text */
@@ -321,6 +323,9 @@ export function cleanupRun(ctx, id, mergeProved = false) {
   rmSync(dir, { recursive: true, force: true });
   ctx.forget('file:');
   ctx.out(`run cleaned up: ${id} (runtime artifacts and .agents/local/assignments/${id} removed; ACTIVE_RUN cleared)\n`);
+  // A357: folders under .agents/runs that hold nothing at all (an empty scratch folder of a role) go with the run
+  const empty = pruneEmptyRunFolders(`${ctx.root}/.agents/runs`);
+  if (empty.length > 0) ctx.out(`removed empty run folders: ${empty.join(' ')}\n`);
   cleanupWorktree(ctx, id, term, mergeProved);
   return 0;
 }

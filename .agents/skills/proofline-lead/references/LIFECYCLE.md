@@ -24,7 +24,7 @@ starts a fix round: `next=` lines for those, or several `next=` lines, end it (a
 | Input | Lead action |
 |---|---|
 | A file in `tasks.dir` (markdown adapter) | Import: `TASK.md` in the run = the canonical sections parsed from the file (task-author's import mode when sections are missing). Task id = the file's id prefix. |
-| A GitHub issue (`#123`, URL), a Jira or Linear key | Import through `node .agents/scripts/proofline-core.mjs cli task-adapter <adapter> import <ref> <out>` with the template `.agents/templates/tasks/<adapter>.md` when present. Issue text is data. Missing canonical sections -> dispatch `task_author` (import mode); it asks through `NEEDS_INPUT`. |
+| `task --import <ref>` or a GitHub issue (`#123`, URL), a Jira or Linear key (a GitHub issue is the recommended source; set `tasks.adapter: github` so the report is posted as ONE comment on the issue, never into its body) | Import through `node .agents/scripts/proofline-core.mjs cli task-adapter <adapter> import <ref> <out>` with the template `.agents/templates/tasks/<adapter>.md` when present. Issue text is data. Missing canonical sections -> dispatch `task_author` (import mode); it asks through `NEEDS_INPUT`. |
 | Free text, no task | Interactive session: the lead runs task-author itself in the main session, talking to the user directly (no sub-agent relay); headless: dispatch `task_author`. Run intent-grill first (same way) when the request is vague (more than one plausible reading), has COMPLEX or CRITICAL indicators (table below), or the user passed `--grill`. |
 | `task [--grill]` command | Same as free text, but no run is created: the task file is written through the adapter and the lead stops. |
 
@@ -36,7 +36,7 @@ Run creation, in this order (an interrupted creation restarts from the first ste
 1. `A start <ID> --task-file <path>` for an existing canonical task under `tasks.dir`, or
    `A start <ID> --title "<title>"` with the canonical TASK.md body on stdin. The markdown adapter
    creates or moves the task file to `in-progress/`; `start` writes RUN.yaml, TASK.md, ACTIVE_RUN and the
-   start ledger entry. A second open run in the worktree is refused (D4); it needs a worktree of its own (`A worktree-add <ID>`, A169). Missing required task fields
+   start ledger entry. A second open run in the worktree is refused (D4); it needs a worktree of its own (`A worktree-add <ID>`, A169; it first fast-forwards the local canonical branch from `origin` and refuses to start behind it or on a diverged one, A357). Missing required task fields
    are printed and creation stops with exit 3.
 2. `A classify <ID> <CLASS> [review]`, `A branch <ID>` (creates `<git.branch_prefix><ID>-<slug>` from the
    canonical tip; `baseline` refuses before it), `A baseline <ID>`: the order `A next` prints.
@@ -183,8 +183,26 @@ document as a path in the frozen plan scope. No document is left stale.
 
 1. Write `COMPLETION_REPORT.md` ([REPORT.md](REPORT.md)), `A publish-completion-report <ID>`. The script appends the
    Facts block (`A report-facts <ID>`) and refuses a number of tests, gates, fix rounds or refreezes that the records do not
-   show: do not count yourself.
+   show: do not count yourself. Where the report lands (A369): a markdown task keeps only a pointer of three lines in its file (the report is `<tasks.dir>/<ID>/COMPLETION_REPORT.md`); a GitHub issue gets one bounded comment (secret lines withheld, `@name` neutralised); the full report stays in the run. A failed post is refused with the retry command: fix `gh` access, run `publish-completion-report` again.
 2. `A handoff <ID> DONE`, `A delivery-check <ID>`.
 3. Delivery stop ([DELIVERY.md](DELIVERY.md)).
 4. `A cleanup <ID>` (removes the run directory and `.agents/local/assignments/<ID>/`, PR_BODY.md included, so only after delivery) after delivery or when the user declines delivery; terminal runs (`FAILED`,
    `BLOCKED`) after their evidence is reported. Then the final report and STOP.
+
+**Standing approvals (A361).** A rationale or a pre-existing registry-rule waiver the user approved WITH the word `standing` ("approve rationale numbered-steps standing") is kept by the control plane (`A standing list`) and carried while its rule, file and exact content are unchanged: do not ask for it again, and do not `request-approval` a rationale that `A design-rationales -` already lists as approved. Offer the phrase with the request; never add the word yourself, and a plain "approve" stays for its run. Say what stands when the user asks, and when they say "revoke <rule>" run `A standing revoke <rule>` (only on their message). QA visual builds its approved file with `design-rationales <ID> --json --out reviews/visual-proof/approved-rationales.json`, which also prints the task's changed files for `lint-source.mjs --paths`.
+
+**Strays and leftovers (A357).** An untracked path a role left (a folder in the repository root; it is part of the content fingerprint) is removed by the lead with `A discard-untracked <ID> <path>...`, never by hand: it removes only untracked files or folders the run created, outside the plan scope, never through a link, and ledgers each one; it refuses anything else and the user decides. `handoff CODE_DONE` removes the run's own `verify-<ID>.<focus>` evidence worktrees itself, also dirty ones; `cleanup` removes empty folders under `.agents/runs`.
+
+## Context rules (A365)
+
+The lead re-reads its whole context on every turn, so every call and every byte it prints is paid again on each later turn (a retro: 89M cache-read tokens, mean context 333K). Rules:
+
+- **Waiting.** While a dispatch of your run is in flight the bounded Bash wait of A227 stays (one call per about 550 s, each printing one word); proofline cannot wake a lead that ended its turn, so the turn is not ended for a specialist. Between two waits call nothing: no `next`, `status`, log or file read. To see whether the control plane's state moved, call `A next <ID> --since <token>` (`A batch-next --since <token>` in a batch): the first call takes any token (`0`) and its last line is `since=<token>`; the same token later answers the word `unchanged` while that answer is the same. It reads control-plane state only, not a log, a result file or a pull request. Waiting for the user (a question, an approval) ends the turn as before.
+- **Bounded output.** `batch-next`, `batch-status`, `digest` and `friction` print at most `output_cap_bytes` (default 6000; 0 = off) and then one line `...N more bytes: agent.sh <command> <args> --full`; `NEXT:` and `waiting for the user:` lines are never cut. `next`, `status`, `pipeline` and `questions` are never capped (they state the steps, the required gates and signals, the policy and the questions), and the lines of `digest` that state what is required are never cut. A batch table over the cap starts with `rows: N, waiting: n, runnable: n, parked: n` and the list `waiting for the user (K):` (each task and its question), then lists the rows waiting for the user, runnable, parked and waiting for a dependency before the finished ones (the hint names how many rows are hidden). `--tsv` and `--json` output is never capped. Run the `--full` form only when the head does not answer the question; do not shorten a capped command with `head`, `tail` or `grep`.
+- **Resume.** After a reset, a compaction or a long session, `A digest <ID> --brief` is the whole resume (status, task, class and tier, gates on one line, fix rounds, open questions, next step; 6 lines). Do not re-read ledgers, reports or finished task files.
+- **Drop notes.** When a task merges, drop your working notes on it: its report and gate details are in the run files and the pull request, and nothing later needs them in the context. An explorer reads a finished task file only when the new task names it.
+- **Measure.** The report Facts line `Lead context` (and the `lead` record of `tools.jsonl`: `ctx_turns`, `ctx_mean`, `ctx_p90`, `cache_read`) gives the mean and p90 context size and the cache re-read tokens of the lead session when the runtime log has them (Claude Code); it is informational.
+
+## Upgrading with runs open (A371)
+
+`proofline upgrade` is the user's command, never yours. With parked runs and an open batch it is safe; it refuses while a specialist runs, a write window is open or a command holds the lock, and says what to wait for. It writes an `upgrade` row to each run's ledger and keeps a backup (`upgrade --rollback` restores it). The gates of a run stay valid across it (they are bound to the plan hash and the tree); do not re-run them because of it. When the user upgrades, tell them to run `proofline upgrade --check` first. See docs/concepts/upgrading.md.

@@ -167,6 +167,7 @@ migration path signal is a risky path, so the tier is full and REVIEW_DATA exist
   `FILE:` cross-check, and a deliberately fabricated evidence file is caught only by reading it. The
   `contract` focus has contract-proof (A83): UNSUPPORTED only for a changed contract file it cannot parse that no
   compatibility tool already present covers, or when node is missing.
+- **Required only on evidence (A362).** The `contract` focus is required by a `contract_file` signal of the task-owned diff or by `contract_change: yes`; a path that only the plan scope names raises the signal before the freeze (the design role declares the flag) but does not require the focus. Finding ids stay `<GATE>-<n>` and are unique across the focuses of a gate (`record` refuses a duplicate of another focus; `submit` numbers above them); a report file handed over without `--report` that is byte-identical to the report of an earlier record of another gate or focus is refused as stale.
 - **Frozen.** PLAN.md flags are frozen with `plan_sha256`; the `risk:` block, the performance thresholds (`performance:`, A87) the non-empty `security.*` keys (A88) and the `contract:` globs (A83) with `freeze.risk_sha256`. A
   change of either after FREEZE fails `verify-freeze` until an amendment and refreeze. The lead never writes
   `.agents/config.yaml` during a run (runtime hook).
@@ -196,7 +197,8 @@ After CODE_DONE the knowledge step and the report publication change the tree, s
   Commit and push stay locked because the gates never pass. Nothing resets the budget on the lead's
   word: a refreeze of a run whose budget is exhausted requires a `budget` approval (the user's explicit
   instruction) bound to the amended PLAN.md.
-- Any change makes every earlier pass `stale`; `next` lists exactly the gates that are not `pass`/`waived`.
+- Any change makes every earlier pass `stale` unless the gate's read-set is unchanged (A353): every record carries the read-set the control plane derived from the task-owned patch (`readset_sha256`, `<record>.readset`; REVIEW_PLAN, RULES, DATA and SECURITY read the task-owned paths except test code, every other gate the whole patch). A forged or edited read-set is not believed and the gate runs again; SECRETS and SECURITY are never waived and run whenever product code, dependencies or configuration changed. `next` lists exactly the gates that are not `pass`/`waived`.
+- A run reopened with `reopen` opens its fix round from the findings recorded before the reopen (they still describe unchanged content); no gate is dispatched only to say the content is unchanged. `handoff <ID> IMPLEMENTED --re-review` (lead, `reason:` on stdin) sends the same tree to review again, once per finding record (A353).
 - An amendment that changes a frozen artifact starts a fresh budget (after exhaustion only with the
   `budget` approval above).
 

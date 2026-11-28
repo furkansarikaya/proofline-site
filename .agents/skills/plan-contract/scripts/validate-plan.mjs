@@ -107,6 +107,21 @@ export function testExceptionProblems(lines) {
   }
   return errors;
 }
+// A359 (issue 338 C1): `## Test review budget` bounds the REVIEW_TESTS loop from the plan, so nobody types a cap at hour 6. Lines `- rounds|minutes|mutants|units|lines: <whole number 1..100000>`, each at most once.
+// The mutation budget the plan needs is the largest of the `## Tests` criteria, `mutants`, units x 4 and lines / 25; a number above test_trust.mutation_budget still needs the user's approval.
+export function testReviewBudgetProblems(lines) {
+  const errors = [];
+  const seen = new Set();
+  for (const l of lines || []) {
+    if (l.trim() === "") continue;
+    const m = l.length <= 4096 ? /^[ \t]*[-*][ \t]*(rounds|minutes|mutants|units|lines):[ \t]*([0-9]+)[ \t]*$/.exec(l) : null;
+    if (!m) errors.push(`section "## Test review budget": expected "- rounds|minutes|mutants|units|lines: <whole number>", got "${l.trim().slice(0, 60)}"`);
+    else if (Number(m[2]) < 1 || Number(m[2]) > 100000) errors.push(`section "## Test review budget": ${m[1]} must be a whole number from 1 to 100000`);
+    else if (seen.has(m[1])) errors.push(`section "## Test review budget": ${m[1]} is given twice`);
+    else seen.add(m[1]);
+  }
+  return errors;
+}
 export const BASE_SECTIONS = ["Behavior", "Tests", "Verification commands", "Dependencies", "Contracts", "Assumptions"];
 export const ARCHITECTURE_CLASSES = ["COMPLEX", "CRITICAL"];
 export const MAX_SCOPE_PATHS = { TRIVIAL: 2 };
@@ -369,6 +384,12 @@ function globHit(path, globs) {
   }
   return false;
 }
+const TEST_DIRS = new Set(["test", "tests", "__tests__", "fixtures", "testdata", "__snapshots__", "__fixtures__"]);
+function testOrFixturePath(p) {
+  const parts = p.split("/");
+  const base = parts.pop();
+  return parts.some((d) => TEST_DIRS.has(d)) || /(_test|\.test|\.spec)\.[^.]+$/.test(base) || /^test_.+\.[^.]+$/.test(base) || /Tests?\.[^.]+$/.test(base);
+}
 export function pathKinds(paths, root) {
   const exec = cfgValue(root, "review", "executable_code") || EXECUTABLE_CODE;
   const docs = cfgValue(root, "verification", "doc_paths") || DOC_PATHS;
@@ -378,13 +399,30 @@ export function pathKinds(paths, root) {
 }
 const sec2 = (planMd, fm) => sections(planMd.split(/\r?\n/).slice(fm.bodyStart || 0));
 // The questions a freeze would raise, told at plan-writing time. Warnings only: the freeze stays the authority.
+// A362 (issue 338 C6): `## Sibling tests` lists the EXISTING tests that assert the opposite of the planned output or pin the old output, one bullet each, the path first in backticks
+// (`- `tests/x.test.js`: asserts the old column order``), or `none`. The control plane adds each path to the scope at freeze and does not count it in the code-path limit; here each must
+// exist (a test the plan creates is a scope path with new: true, not a sibling).
+export function siblingTestProblems(lines, root) {
+  const errors = [];
+  for (const l of lines) {
+    if (l.trim() === "" || /^none\b/i.test(l.trim())) continue;
+    const m = /^\s*[-*]\s+`([^`]+)`/.exec(l);
+    if (!m) { errors.push(`section "## Sibling tests": expected "- \`<existing test file>\`: <what it asserts>" or none, got "${l.trim().slice(0, 60)}"`); continue; }
+    const p = m[1];
+    if (/[*?[\]{}]/.test(p) || isAbsolute(p) || p.split(/[\\/]/).includes("..") || p.startsWith("./")) { errors.push(`section "## Sibling tests": ${p} must be one repo-relative file, no glob`); continue; }
+    if (!existsSync(resolve(root, p))) errors.push(`section "## Sibling tests": ${p} does not exist; a test the plan creates is a scope path with new: true`);
+  }
+  return errors;
+}
+
 export function lint(planMd, taskMd, { root, cls } = {}) {
   const out = [];
   const fm = parseFrontMatter(planMd);
   const task = parseTask(taskMd);
   const klass = cls || task.cls;
   const kinds = pathKinds(fm.scope.map((e) => e.path), root);
-  const code = fm.scope.filter((e) => kinds.get(e.path) === "code");
+  // A364 (issue 338 C4): a test or fixture file is not counted by max_scope_paths (the control plane derives the kind; this is the same rule by name, a warning only)
+  const code = fm.scope.filter((e) => kinds.get(e.path) === "code" && !testOrFixturePath(e.path));
   const content = fm.scope.filter((e) => kinds.get(e.path) === "content");
   const max = (() => { try { const f = resolve(root || process.cwd(), ".agents/config.yaml"); if (existsSync(f)) { const m = new RegExp(`^  ${klass}:\\s*$[\\s\\S]*?^    max_scope_paths:\\s*(\\d+)`, "m").exec(readFileSync(f, "utf8")); if (m) return Number(m[1]); } } catch { /* optional */ } return MAX_PATHS_DEFAULT[klass]; })();
   if (max && klass !== "TRIVIAL" && code.length > max) out.push(`scope: ${code.length} code paths (${content.length} content or document paths are not counted) exceed the ${klass} limit of ${max}; the freeze stops and asks to split. Split the task now, or ask the user for "proceed without splitting" (a batch pre-flight answer covers it)`);
@@ -484,6 +522,8 @@ export function validate(planMd, taskMd, { root, cls, entryWords } = {}) {
   for (const c of task.criteria) if (!mapped.has(idKey(c))) errors.push(`${c}: maps to no scope path and no explicit test`);
   errors.push(...testKindProblems(tests, body.get("Test budgets")));
   if (body.get("Test exceptions")) errors.push(...testExceptionProblems(body.get("Test exceptions")));
+  if (body.get("Test review budget")) errors.push(...testReviewBudgetProblems(body.get("Test review budget")));
+  if (body.get("Sibling tests")) errors.push(...siblingTestProblems(body.get("Sibling tests"), rootReal));
 
   const data = body.get("Data");
   if (data) {

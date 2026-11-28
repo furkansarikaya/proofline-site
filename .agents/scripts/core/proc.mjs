@@ -45,6 +45,7 @@ export function spawnLog() { return log.slice(); }
  * @property {Buffer|string} [input] bytes written to the child's stdin
  * @property {'pipe'|'inherit'|'ignore'|Array<'pipe'|'inherit'|'ignore'|number>} [stdio]
  * @property {number} [timeoutMs]
+ * @property {number} [maxBuffer] run(): the most bytes of stdout or stderr kept (default 1 GiB); the child is stopped when it writes more (A373: the advisory check bounds what a registry can make it print)
  * @property {AbortSignal} [signal] runAsync: when it aborts, the child (and its process group, with `group`) is stopped
  * @property {boolean} [allowEqualTree] a run worktree's script may run while its whole tree equals the project's (the hook's rollback mode only; see tree.mjs)
  * @property {boolean} [group] the child leads its own process group on POSIX, so a stop reaches everything it started (no `ps` walk); run(): after the child has ended or hit `timeoutMs`, whatever is left in its group is killed
@@ -88,7 +89,7 @@ export function run(program, args, options = {}) {
     stdio: options.stdio ?? 'pipe',
     timeout: options.timeoutMs,
     killSignal: options.killSignal,
-    maxBuffer: 1 << 30,
+    maxBuffer: options.maxBuffer ?? 1 << 30,
     windowsHide: true,
     detached: options.group === true && process.platform !== 'win32',   // spawnSync accepts it (a group leader); the typings of SpawnSyncOptions omit it
   }));
@@ -444,7 +445,7 @@ function groupLive(pgid) {
  * runGuardian, which starts the real program in that group and kills the group if this process dies; Windows: a tree, stopped with `taskkill /T`, no guardian),
  * for the dispatcher's watchdog (A226). stdio is given by the caller (files, never pipes, so the child never blocks on a reader). `stop()` signals the whole group
  * and every descendant found by a `ps` listing (a grandchild that started a session of its own is not in the group), waits `graceMs` and then kills what is
- * still there with SIGKILL; `exited` resolves once the leader is gone and the group is empty or killed. A child that ends by itself leaves its group alone.
+ * still there with SIGKILL; `exited` resolves once the leader is gone and the group is empty or killed. A child that ends by itself has what is left in its group stopped the same way (TERM, the grace, KILL; A357: a test server a role left behind).
  * `onOrphan` (POSIX only): the guardian's orphan spec, see runCloser.
  * @param {string} program @param {string[]} args @param {{ cwd?: string, env?: NodeJS.ProcessEnv, stdio: Array<'ignore'|number>, graceMs?: number, onOrphan?: OrphanSpec, platform?: string, warn?: (text: string) => void }} options
  * (`platform` is process.platform unless a test simulates another; `warn` takes the refusal text, default stderr) @returns {Leader}
@@ -502,6 +503,9 @@ export function startLeader(program, args, options) {
     child.on('close', (code, signal) => {
       leaderGone = true;
       result = { status: code ?? 128 + signalNumber(signal), signal };
+      // A357: a worker that ended by itself may have left what it started (a test server): it is in the worker's process group, and only that group is stopped (by group, never by
+      // name or port): the same TERM, grace and KILL as a stop
+      if (!stopped && !win && groupAlive()) { stopped = true; stopAt = Date.now(); signalGroup('SIGTERM'); }
       if (!stopped || !groupAlive()) { settle(); return; }
       // stopped, and something of the group is still running: it has had its TERM; wait for it, KILL at the end of the grace
       timers.push(setInterval(() => { if (!groupAlive()) settle(); }, 20));

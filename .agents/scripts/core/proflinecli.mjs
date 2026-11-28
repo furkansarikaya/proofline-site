@@ -6,6 +6,7 @@
 //
 // Text is a byte string like the rest of the core (one char per byte); the arguments are turned into byte strings at the start and written back as bytes, so a UTF-8 task
 // text or path is printed as it was typed. The project's own `agent.sh` is started for the run state (the plugin and the project may be of different versions, A194).
+import { withFull } from './outputshape.mjs';
 import './node-check.mjs';
 import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
@@ -15,10 +16,11 @@ import { Config, bytes } from './config.mjs';
 import { Context } from './context.mjs';
 import { CliDie, fdWriter, readLine } from './cliio.mjs';
 import { ProoflineError } from './errors.mjs';
-import { doctorCommand } from './doctor.mjs';
+import { doctorCommand, quickCheck } from './doctor.mjs';
 import { cleanBytes, cleanOut } from './codetrust.mjs';
 import { hgit } from './hgit.mjs';
 import { insightsFront } from './insightsfront.mjs';
+import { retroCommand } from './retro.mjs';
 import { cmdInit, cmdUpgrade, u } from './install.mjs';
 import { mergeCommand } from './merge.mjs';
 import { nextUser } from './nextuser.mjs';
@@ -26,11 +28,12 @@ import * as proc from './proc.mjs';
 import { queue } from './queue.mjs';
 import { run as coreRun } from '../proofline-core.mjs';
 import { USAGE_LINES } from './cliusage.mjs';
+import { configCli } from './configcmd.mjs';
 
-export const PROOFLINE_VERSION = '0.0.173';
+export const PROOFLINE_VERSION = '0.0.203';
 
 /** @typedef {{ write(chunk: Buffer): unknown }} Sink */
-/** @typedef {{ stdout?: Sink, stderr?: Sink, env?: NodeJS.ProcessEnv, cwd?: string, plHome?: string, interactive?: boolean }} Over */
+/** @typedef {{ stdout?: Sink, stderr?: Sink, env?: NodeJS.ProcessEnv, cwd?: string, plHome?: string, interactive?: boolean, tty?: boolean }} Over */
 
 /** A byte string as the characters the operating system gets. @param {string} s */
 const raw = (s) => Buffer.from(s, 'latin1').toString('utf8');
@@ -48,6 +51,8 @@ class Cli {
     this.cwd = over.cwd ?? process.cwd();
     this.plHome = over.plHome ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
     this.interactive = over.interactive ?? isatty(0);
+    /** A376: standard input AND standard output are a terminal (the user's own shell); `proofline config` sets a user key only then */
+    this.tty = over.tty ?? (over.stdout === undefined && isatty(0) && isatty(1));
     /** @type {NodeJS.ProcessEnv} */ this.env = { ...(over.env ?? process.env), PL_HOME: this.plHome, PROOFLINE_VERSION };
     const top = proc.run('git', ['rev-parse', '--show-toplevel'], { cwd: this.cwd, env: this.env, stdio: ['ignore', 'pipe', 'ignore'] });
     const t = chomp(top.stdout.toString('utf8'));
@@ -101,7 +106,7 @@ class Cli {
    * @param {string[]} args @param {{ quiet?: boolean, all?: boolean, inherit?: boolean }} [o] @returns {{ status: number, out: string }}
    */
   agent(args, o = {}) {
-    const a = args.map(raw);
+    const a = withFull(args).map(raw);
     if (o.inherit === true) { const r = proc.runScript([this.agentSh, ...a], { cwd: this.root, env: this.env, stdio: 'inherit' }); return { status: r.status, out: '' }; }
     if (o.all === true) {
       const r = proc.runMerged(proc.SCRIPT_SHELL, [this.agentSh, ...a], { cwd: this.root, env: this.env, stdin: 'inherit' });
@@ -148,6 +153,10 @@ class Cli {
     const id = Cli.activeOf(st);
     if (id === '' || id === 'none') { this.say('no active run. Queue: proofline queue; start: proofline run <TASK>'); return 0; }
     this.say('');
+    // A371: a run that crossed an upgrade says so (the `upgrade` ledger row `proofline upgrade` writes)
+    const led = `${this.root}/.agents/runs/${id}/LEDGER.log`;
+    const ups = existsSync(led) ? linesOf(readFileSync(led, 'latin1')).map((l) => / event=upgrade .* detail=old=(\S+) new=(\S+)/.exec(l)).filter((m) => m !== null) : [];
+    if (ups.length > 0) { this.say(`upgrade: this run crossed ${ups.length} upgrade(s) (${ups.map((m) => `${m?.[1]} -> ${m?.[2]}`).join(', ')}); gate results recorded before it came from the older core, and nothing was re-run`); this.say(''); }
     return this.printNext(id);
   }
 
@@ -296,8 +305,17 @@ class Cli {
   cmdTask(args) {
     this.requireInstalled();
     let grill = ''; let rest = args;
+    if (args[0] === '--import') {
+      // A369: a GitHub issue is the recommended task source; the reference is checked here because it goes into the line the user pastes into the agent session
+      const ref = args[1] ?? '';
+      if (args.length !== 2 || !/^(#?[0-9]{1,9}|GH-[0-9]{1,9}|https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/issues\/[0-9]{1,9}|[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]{1,9})$/.test(ref)) throw this.die('usage: proofline task --import <issue-url|number>  (N, #N, GH-N, a github.com issue URL or owner/repo#N)');
+      this.say('GitHub issue as the task source: the issue is read (never changed) and written as a canonical task; its completion report is posted later as ONE comment on the issue, not into the issue body or a task file.');
+      if (this.cfgVal('tasks.adapter', 'markdown') !== 'github') this.say('tasks.adapter is not github: set `tasks.adapter: github` in .agents/config.yaml (or `proofline init --task-adapter github`) so the report goes to the issue; gh must be installed and logged in (gh auth login).');
+      this.hint(['task', `--import ${ref}`]);
+      return 0;
+    }
     if (args[0] === '--grill') { grill = '--grill '; rest = args.slice(1); }
-    if (rest.length === 0) throw this.die('usage: proofline task [--grill] <text>');
+    if (rest.length === 0) throw this.die('usage: proofline task [--grill] <text> | proofline task --import <issue-url|number>');
     this.say(`task file goes to ${this.cfgVal('tasks.dir', '.agents/tasks')}/ through the ${this.cfgVal('tasks.adapter', 'markdown')} adapter; no run starts.`);
     this.hint(['task', `${grill}${rest.join(' ')}`]);
     return 0;
@@ -391,6 +409,7 @@ class Cli {
       case 'init': return this.initCmd(args);
       case 'upgrade': return this.upgradeCmd(args);
       case 'doctor': return this.core(doctorCommand, args, true);
+      case 'config': this.requireInstalled(); return this.core((c, a) => configCli(c, a, { tty: this.tty }), args, true);
       case 'status': return this.cmdStatus();
       case 'resume': return this.cmdResume();
       case 'queue': return this.cmdQueue();
@@ -399,6 +418,7 @@ class Cli {
       case 'clean': return this.cmdClean(args);
       case 'merge': return this.core(mergeCommand, args);
       case 'insights': return this.core(insightsFront, args, true);
+      case 'retro': return this.core(retroCommand, args, true);
       case 'task': return this.cmdTask(args);
       case 'design': return this.cmdDesign(args);
       case 'run': return this.cmdRun(args);
@@ -426,11 +446,16 @@ class Cli {
   /** @param {string[]} args */
   initCmd(args) { cmdInit(this.installCtx(), args); return 0; }
   /** @param {string[]} args */
-  upgradeCmd(args) { cmdUpgrade(this.installCtx(), args); return 0; }
+  upgradeCmd(args) {
+    cmdUpgrade(this.installCtx(), args);
+    // A371: a real upgrade ends with the cheap self-checks (a FAIL does not undo it: the lines say what to fix)
+    if (!args.some((a) => a === '--dry-run' || a === '--check' || a === '--rollback')) this.core(quickCheck, [], true);
+    return 0;
+  }
 }
 
 /** What follows a successful command: the user's next step (A159). */
-const NEXT_AFTER = new Set(['init', 'upgrade', 'doctor', 'status', 'resume', 'queue', 'debt', 'clean', 'merge', 'insights']);
+const NEXT_AFTER = new Set(['init', 'upgrade', 'doctor', 'config', 'status', 'resume', 'queue', 'debt', 'clean', 'merge', 'insights', 'retro']);
 
 /**
  * The `proofline` command line. Returns the exit status; everything is written through the sinks (the descriptors of the process by default).

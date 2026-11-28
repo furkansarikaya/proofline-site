@@ -5,9 +5,12 @@ import { lstatSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } fr
 import path from 'node:path';
 import { now } from './clock.mjs';
 import { fail } from './errors.mjs';
-import { findApproval } from './approvals.mjs';
-import { consumeApproval, mutationBudget, nextNum, planTestAcs, requireLead, waiveCanon, waiveGroupIds, waiveTarget, requireOpenRun } from './approve.mjs';
+import { approvalNorm, approvalsDirOf, findApproval } from './approvals.mjs';
+import { consumeApproval, mutantNeedFor, mutationBudget, nextNum, planMutantNeed, requireLead, waiveCanon, waiveGroupIds, waiveTarget, requireOpenRun } from './approve.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
+import { standingWaiverKey } from './knownissues.mjs';
+import { addStanding } from './standing.mjs';
+import { measureBinding, measureRows, measureWhere } from './standingmeasure.mjs';
 import { findingWaiverKey, gateFocus, gateOwner, resolveTopology } from './gates.mjs';
 import { taskChangedPaths } from './signals.mjs';
 import { gateDefaultArtifact, gatePreconditions, validGateName, writeGate } from './gatewrite.mjs';
@@ -181,7 +184,7 @@ function evidenceRepair(ctx, id, dir, topology, stdin) {
 }
 
 /** The worker-evidence record itself, after the checks of the command (a form on stdin, or the control plane's own measurement in the repair). @param {Context} ctx @param {string} id @param {string} dir @param {string} topology @param {string} phase @param {string} result @param {string} stdin */
-function recordEvidence(ctx, id, dir, topology, phase, result, stdin) {
+function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = false) {
   const commandText = fieldFromText(stdin, 'command');
   const targetText = fieldFromText(stdin, 'target');
   const expectedFailure = fieldFromText(stdin, 'expected_failure');
@@ -247,8 +250,17 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin) {
   try { size = statSync(out).size; } catch { /* none */ }
   if (size === 0) { rmSync(out, { force: true }); fail(`worker evidence file was not actually written (empty or missing after redirect): ${out}`); }
   ctx.forget('file:');
-  ctx.out(`worker evidence recorded: ${id} ${phase}-${seq} (${result})\n`);
+  if (!quiet) ctx.out(`worker evidence recorded: ${id} ${phase}-${seq} (${result})\n`);
   return 0;
+}
+
+/**
+ * A358 (B9): the control plane's own GREEN record, made at `handoff IMPLEMENTED` from its own run of a plan-listed command. Same checks and the same file as the agent's record; nothing printed.
+ * @param {Context} ctx @param {string} id @param {string} command @param {string} target @param {string} durations `name=ms; name=ms`
+ */
+export function recordControlGreen(ctx, id, command, target, durations) {
+  const dir = runDir(ctx, id);
+  recordEvidence(ctx, id, dir, resolveTopology(ctx, dir), 'GREEN', 'pass', `command: ${command}\ntarget: ${target}\ntest_durations: ${durations}\n`, true);
 }
 
 // ---- raise-budget --------------------------------------------------------------------------------------------------------------------
@@ -262,21 +274,81 @@ export function raiseBudgetCommand(ctx, args) {
   const n = BigInt(nArg);
   const current = mutationBudget(ctx, id);
   if (!(n > BigInt(current))) fail(`the mutation budget is already ${current}; nothing to raise`);
-  const acs = planTestAcs(fileText(ctx, `${dir}/PLAN.md`) ?? '');
-  if (!(n >= BigInt(acs))) fail(`N must cover the ${acs} criteria of PLAN ## Tests`);
+  const acs = planMutantNeed(fileText(ctx, `${dir}/PLAN.md`) ?? '');
+  if (!(n >= BigInt(acs))) fail(`N must cover the ${acs} mutants the plan needs (PLAN ## Tests criteria, ## Test review budget)`);
   const app = findApproval(ctx, id, 'mutation_budget', hashFile(`${dir}/PLAN.md`));
   if (app === null) fail(`raising the mutation budget needs the user's approval: 'agent.sh request-approval ${id} mutation_budget', relay it, then run this again`);
+  applyRaise(ctx, id, n, app);
+  ctx.out(`mutation budget raised to ${n} for ${id} (dispatch the reviewer again if REVIEW_TESTS was BLOCKED)\n`);
+  return 0;
+}
+
+/** The raise itself, shared by `raise-budget` and the automatic application: the batch cap, the override file, the consumed approval, the ledger row. @param {Context} ctx @param {string} id @param {bigint} n @param {string} app */
+function applyRaise(ctx, id, n, app) {
+  const dir = runDir(ctx, id);
   const via = gateField(ctx, app, 'via_batch');
   if (via !== '' && !(n <= BigInt(gateField(ctx, app, 'cap') || '0'))) fail(`the batch approval covers a mutation budget up to ${gateField(ctx, app, 'cap')}; ${n} is above it. Park the task with 'agent.sh ask ${id}'`);
   writeFileSync(`${dir}/mutation_budget`, `${n}\n`);
   ctx.forget('file:');
   consumeApproval(ctx, id, app);
   ledgerIf(ctx, id, 'raise-budget', '-', '-', `test_trust.mutation_budget ${n} for this run, approval ${path.basename(app)}`);
-  ctx.out(`mutation budget raised to ${n} for ${id} (dispatch the reviewer again if REVIEW_TESTS was BLOCKED)\n`);
-  return 0;
+}
+
+/**
+ * A359 (issue 338 C1): a mutation budget the user already approved for this exact plan is applied by the control plane, at the freeze and at every `handoff IMPLEMENTED` (each round of the
+ * review loop starts there), so the reviewer never blocks on an approval already given. The need is the plan's (criteria, `## Test review budget`); inside a batch approval the cap still holds
+ * (above it nothing is applied and the lead parks the task). No approval, no change. Returns true when the budget was raised.
+ * @param {Context} ctx @param {string} id
+ */
+export function applyApprovedBudget(ctx, id) {
+  const dir = runDir(ctx, id);
+  const n = BigInt(mutantNeedFor(ctx, id));
+  if (!(n > BigInt(mutationBudget(ctx, id)))) return false;
+  const app = findApproval(ctx, id, 'mutation_budget', hashFile(`${dir}/PLAN.md`));
+  if (app === null) return false;
+  const via = gateField(ctx, app, 'via_batch');
+  if (via !== '' && !(n <= BigInt(gateField(ctx, app, 'cap') || '0'))) return false;
+  applyRaise(ctx, id, n, app);
+  ctx.out(`mutation budget raised to ${n} for ${id} (the user's approval, applied by the control plane)\n`);
+  return true;
 }
 
 // ---- waive ---------------------------------------------------------------------------------------------------------------------------
+
+/**
+ * A361 (issue 338 C3): the waiver the user's message earned also becomes a standing one for every finding of it that was already there on the unchanged base (its rule, its
+ * file and the file's content at the base are the key), so the same pre-existing finding is not asked again in another task, batch or run. Only an approval that came from
+ * the user's own message counts (never a batch or delivery cover); SECRETS and SECURITY findings have no key.
+ * @param {Context} ctx @param {string} id @param {string} rec @param {string[]} list @param {string} app the approval file @param {string} fid the finding the user's reply named
+ */
+function carryWaivers(ctx, id, rec, list, app, fid) {
+  const src = gateField(ctx, app, 'source');
+  if (gateField(ctx, app, 'answered_by') !== 'user' || (src !== 'prompt_capture' && src !== 'tty')) return;
+  const msg = gateField(ctx, app, 'capture_id');
+  if (msg === '' || gateField(ctx, app, 'standing') !== 'true') return;   // only when the user's reply said `standing`
+  const named = approvalNorm(`${fid}\n`);
+  for (const f of list) {
+    const k = standingWaiverKey(ctx, id, rec, f);
+    if (k === null) continue;
+    if (addStanding(ctx, { scope: 'waiver', rule: k.rule, surface: k.surface, fp: k.fp, message: msg, origin: `${id} ${path.basename(app)}`, named })) ctx.out(`standing waiver recorded: ${k.rule} on ${k.surface} (kept for this project while that file and finding stay the same; revoke: agent.sh standing revoke ${k.rule})\n`);
+  }
+  // A380 (C3): a failed MEASURED visual item: one row per check, page or page kind and threshold, with the worst value the user waived (a worse value later is asked again)
+  // A380 review: only the rows the user was shown. The request recorded the digest of the rows it listed (for the whole group); the rows rebuilt now from the report
+  // must have the same digest, else the report changed between the request and this waiver (a wider glob, another page path) and nothing is kept
+  const ms = measureRows(ctx, id, rec, list);
+  if (ms.length === 0) return;
+  const reqName = gateField(ctx, app, 'request');
+  const shown = /^[0-9]+-request-[A-Za-z0-9._-]+\.yaml$/.test(reqName) ? gateField(ctx, `${approvalsDirOf(ctx, id)}/${reqName}`, 'measure_keep') : '';
+  if (shown === '' || shown !== measureBinding(measureRows(ctx, id, rec, waiveGroupIds(ctx, rec, fid)))) {
+    ctx.out('standing waiver of measured item(s) NOT kept: the visual report (its page kinds, paths or values) is not what the request showed you; the waiver is for this run only (ask again to keep it)\n');
+    return;
+  }
+  for (const k of ms) {
+    if (addStanding(ctx, { scope: 'measure', rule: k.rule, surface: k.surface, fp: k.fp, message: msg, origin: `${id} ${path.basename(app)}`, named, value: k.value })) {
+      ctx.out(`standing waiver recorded: ${k.rule} ${k.threshold} on ${measureWhere(k.surface)} at a value no worse than ${k.value} (a worse value, another threshold or a page outside it is asked again; revoke: agent.sh standing revoke ${k.rule})\n`);
+    }
+  }
+}
 
 /** `waive ID FINDING-ID --reason TEXT [--group]` @param {Context} ctx @param {string[]} args */
 export function waiveCommand(ctx, args) {
@@ -322,6 +394,7 @@ export function waiveCommand(ctx, args) {
     if (!group) ctx.out(`waiver recorded: ${id} ${f} (${gate})\n`);
   }
   consumeApproval(ctx, id, app);
+  carryWaivers(ctx, id, rec, list, app, fid);
   if (group) ctx.out(`group waiver recorded: ${id} ${rep} and ${list.length} finding(s) of the same rule (${gate}): ${list.join(' ')}\n`);
   return 0;
 }

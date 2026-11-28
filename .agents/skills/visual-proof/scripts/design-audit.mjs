@@ -16,7 +16,7 @@ export const DESIGN_VIEWPORTS = [
 ];
 export const DESIGN_MODES = ["persuade", "operate", "read", "experience"];
 export const DESIGN_STATIC_CHECKS = ["design_heading_lines", "design_type_scale", "design_body_measure", "design_fonts_loaded", "design_edge_margins",
-  "design_edge_text", "design_vacuum", "design_untitled_section", "design_empty_hero", "design_surfaces", "design_untranslated",
+  "design_edge_text", "design_vacuum", "design_untitled_section", "design_empty_hero", "design_surfaces", "design_untranslated", "design_raw_markup",
   "design_ux_alt_text", "design_ux_form_labels", "design_ux_control_names", "design_ux_viewport_meta", "design_ux_body_font_size"];
 export const DESIGN_MOTION_CHECKS = ["design_motion_count", "design_reduced_motion", "design_no_script_visible", "design_scene"];
 export const DESIGN_CHECKS = [...DESIGN_STATIC_CHECKS, ...DESIGN_MOTION_CHECKS, "design_image_ledger"];
@@ -45,8 +45,81 @@ export const DESIGN_NA_NOTES = {
 export const ENGLISH_PAGE_NOTE = "not applicable: the page language is English";
 export const designApplies = (check, mode) => !MODE_APPLIES[check] || MODE_APPLIES[check].includes(mode);
 
+// Page kinds (A380, issue 338 U7 and C3): the config's `page_kinds` [{ kind, paths: [glob], text_only? }], copied from the UI spec. A page is of
+// kind K when exactly one kind has a glob that matches its path (two kinds matching: no kind, the safe side). `*` stays inside a path segment,
+// `**` crosses segments, `?` is one character; no other glob syntax. The control plane reads the same shape from report.json (its own copy).
+export const PAGE_KIND_ID = /^[a-z][a-z0-9-]{0,39}$/;
+const PAGE_GLOB = /^[A-Za-z0-9_.*?-][A-Za-z0-9_.*?/-]*$/;
+const PAGE_PATH = /^[A-Za-z0-9_.@+-][A-Za-z0-9_.@+/-]*$/;
+export const PAGE_GLOB_WILDCARDS = 16; // at most this many wildcard runs (*, **, ?) in one glob
+export const pageGlobOk = (g) => typeof g === "string" && g.length <= 200 && PAGE_GLOB.test(g) && !g.split("/").some((s) => s === "" || s === "." || s === "..")
+  && (g.match(/\*+|\?/g) ?? []).length <= PAGE_GLOB_WILDCARDS;
+// Does the glob match the path? No regular expression (a run of **a**a... must not backtrack): one pass per glob token over the reachable path
+// positions, at most (glob tokens x path length) steps. A run of two or more * crosses segments, one * stays in a segment, ? is one segment character.
+export function pageGlobMatch(g, p) {
+  const n = p.length;
+  let reach = new Array(n + 1).fill(false);
+  reach[0] = true;
+  for (let i = 0; i < g.length;) {
+    const next = new Array(n + 1).fill(false);
+    if (g[i] === "*") {
+      let j = i; while (g[j] === "*") j++;
+      const cross = j - i >= 2;
+      for (let k = 0; k <= n; k++) next[k] = reach[k] || (k > 0 && next[k - 1] && (cross || p[k - 1] !== "/"));
+      i = j;
+    } else {
+      const c = g[i];
+      for (let k = 0; k < n; k++) if (reach[k] && (c === "?" ? p[k] !== "/" : p[k] === c)) next[k + 1] = true;
+      i++;
+    }
+    reach = next;
+  }
+  return reach[n];
+}
+// The page path a kind glob is matched against: leading slashes and ./ dropped, the root page is "/"; a path with a query, a fragment, odd characters
+// or a .. segment has no kind (the control plane's standingmeasure.mjs has the same rule).
+export const pageKindPath = (p) => {
+  const raw = String(p ?? ""), t = raw.replace(/^(?:\.?\/)+/, "");
+  if (t === "" && /^(?:\.?\/)+$/.test(raw)) return "/";
+  return PAGE_PATH.test(t) && t.length <= 400 && !t.split("/").some((s) => s === "" || s === "." || s === "..") ? t : null;
+};
+export function pageKindOf(kinds, path) {
+  const p = pageKindPath(path);
+  if (p === null || !Array.isArray(kinds)) return null;
+  const hits = [];
+  for (const k of kinds) {
+    if (!k || typeof k !== "object" || !PAGE_KIND_ID.test(k.kind) || !Array.isArray(k.paths)) continue;
+    const g = k.paths.find((x) => pageGlobOk(x) && pageGlobMatch(x, p));
+    if (g !== undefined) hits.push({ kind: k.kind, glob: g, text_only: k.text_only === true });
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+// Page kinds (A380, issue 338 U7 and C3), copied from the UI spec: [{ kind, paths: [glob], text_only? }]. A kind id is lower case, a glob is relative
+// (`*` inside a segment, `**` across segments, `?` one character), and a kind is listed once. report.json carries the list as given.
+export function checkPageKinds(k) {
+  if (!Array.isArray(k)) return ["page_kinds must be a list of { kind, paths, text_only? }"];
+  const e = [], seen = new Set();
+  for (const [i, x] of k.entries()) {
+    const w = `page_kinds[${i}]`;
+    if (!x || typeof x !== "object" || Array.isArray(x)) { e.push(`${w} must be an object { kind, paths, text_only? }`); continue; }
+    for (const key of Object.keys(x)) if (!["kind", "paths", "text_only", "reason"].includes(key)) e.push(`${w}: unknown key ${key}`);
+    if (typeof x.kind !== "string" || !PAGE_KIND_ID.test(x.kind)) e.push(`${w}.kind must be a lower-case id (letters, digits, -; at most 40)`);
+    else if (seen.has(x.kind)) e.push(`${w}: kind ${x.kind} is listed twice`);
+    else seen.add(x.kind);
+    if (!Array.isArray(x.paths) || !x.paths.length || !x.paths.every(pageGlobOk)) e.push(`${w}.paths must be a non-empty list of relative path globs (letters, digits, _ . - / * ?; no .. segment, no leading /; at most 16 wildcards)`);
+    if (x.text_only !== undefined && typeof x.text_only !== "boolean") e.push(`${w}.text_only must be true or false`);
+    if (x.reason !== undefined && (typeof x.reason !== "string" || !x.reason.trim())) e.push(`${w}.reason must be a non-empty string`);
+  }
+  return e;
+}
+
+// The text-only profile (U7): a page of a kind declared `text_only` whose measured facts show no visual, no raster image and no motion is not asked
+// for the hero, the motion layer or the image ledger; a declared page that shows any of them is measured exactly as before.
+export const TEXT_ONLY_CHECKS = ["design_empty_hero", "design_motion_count", "design_image_ledger"];
+export const TEXT_ONLY_NOTE = "not applicable: a text-only page (page_kinds text_only) with no visual, raster image or motion measured";
+
 // Static checks of the facts that do not depend on the viewport are measured once, at `wide`.
-const WIDE_ONLY = ["design_fonts_loaded", "design_surfaces", "design_untranslated", "design_ux_viewport_meta"];
+const WIDE_ONLY = ["design_fonts_loaded", "design_surfaces", "design_untranslated", "design_raw_markup", "design_ux_viewport_meta"];
 const PHONE_ONLY = ["design_ux_body_font_size"]; // a rule about small screens: measured at phone390 only
 export const PER_VIEWPORT = DESIGN_STATIC_CHECKS.filter((c) => !WIDE_ONLY.includes(c) && !PHONE_ONLY.includes(c));
 
@@ -129,15 +202,72 @@ const ENGLISH = new Set(("the and for are with that this you your our from how w
   "we will every let use make learn read very after before while because where through between without many such started it's don't you're we're").split(" "));
 const words = (t) => String(t).toLowerCase().match(/[\p{L}']+/gu) || [];
 // Text blocks ({selector, text}) of >= 4 words whose words are at least a quarter English function words, after removing allow_text.
-export function untranslatedBlocks(blocks, allow = []) {
+// A352: lang="en" and allow_text exempt only text that occurs in `task` (the task's TASK.md, which the acceptance criteria live in): white space squeezed,
+// case-sensitive. The page markup and the project config say nothing by themselves; without a task text nothing is exempt.
+const squeeze = (t) => String(t ?? "").replace(/\s+/g, " ").trim();
+export function untranslatedBlocks(blocks, allow = [], task = null) {
   const out = [];
+  const T = task === null || task === undefined ? null : squeeze(task);
+  // the text must be at least 4 non-space characters and stand on word boundaries in TASK.md ("the" or a piece of a word exempts nothing)
+  const inTask = (s) => T !== null && s.replace(/\s/g, "").length >= 4 && new RegExp(`(?<![\\p{L}\\p{N}_])${s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`, "u").test(T);
   for (const b of blocks || []) {
+    if (/^en(-|$)/i.test(String(b.lang || "")) && inTask(squeeze(b.text))) continue; // English declared on purpose AND required by a criterion
     let t = String(b.text || "");
-    for (const a of allow) if (a) t = t.split(new RegExp(String(a).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")).join(" ");
+    for (const a of allow) {
+      const s = squeeze(a); if (!inTask(s)) continue;
+      const re = new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"));
+      t = t.split(re).join(" ");
+    }
     const w = words(t);
     if (w.length < 4) continue;
     const hits = w.filter((x) => ENGLISH.has(x)).length;
     if (hits >= 2 && hits / w.length >= 0.25) out.push({ selector: b.selector, text: String(b.text).slice(0, 80), words: w.length, hits });
+  }
+  return out;
+}
+
+// U7 (A368): raw Markdown syntax that stayed in VISIBLE text. A block is the own text of one visible element outside code, pre, kbd, samp, textarea and
+// translate=no (the probe filters those); `kind` names the syntax. A pair must be closed around text (a lone `**` or `5 ** 2` is not markup).
+// A placeholder `{{ x }}` counts only in rendered text (`rendered`), never in a source template, where it is the template's own syntax.
+export const RAW_MARKUP_RULE = "raw-markup-in-text";
+const MARKUP_KINDS = [
+  ["bold", /\*\*(?=\S)[^*\n]*?\S\*\*/u], ["underscore", /(?<![\p{L}\p{N}_])__(?=\S)[^_\n]*?\S__(?![\p{L}\p{N}_])/u],
+  ["backtick", /`[^`\n]*[\p{L}\p{N}][^`\n]*`/u], ["heading", /^#{1,6}\s+\p{L}/u], ["list", /^[-*+]\s+\p{L}/u],
+  ["link", /(?<![\p{L}\p{N}_\]])\[[^\]\n]+\]\([^)\s]+\)/u],
+];
+const PLACEHOLDER = /\{\{[^{}\n]{1,80}\}\}/u;
+// `source` (a template's text node, newlines kept): a lone leading `- ` or `# ` is not read (an attribution dash, "# 1 pick"); a list is two or more list lines, a heading
+// is a `# ` line with more text after it. A `__name__` of 3 to 20 lowercase letters is a dunder name, not emphasis (`__very important__` and `__Important__` are).
+const LIST_LINE = /^\s*(?:[-*+]|\d+\.)\s+\p{L}/u;
+export function rawMarkupIn(text, { rendered = true, source = false } = {}) {
+  const t = String(text ?? "").trim(), out = [];
+  for (const [kind, re] of MARKUP_KINDS) {
+    if (source && (kind === "list" || kind === "heading")) {
+      const ls = t.split(/\r?\n/);
+      if (kind === "list" && LIST_LINE.test(ls[0]) && ls.filter((l) => LIST_LINE.test(l)).length >= 2) out.push({ kind, fragment: ls[0].slice(0, 60) });
+      if (kind === "heading" && re.test(ls[0]) && ls.slice(1).some((l) => l.trim())) out.push({ kind, fragment: ls[0].slice(0, 60) });
+      continue;
+    }
+    const m = re.exec(t);
+    if (m && kind === "underscore" && /^[a-z]{3,20}$/.test(m[0].slice(2, -2))) continue;
+    if (m) out.push({ kind, fragment: m[0].slice(0, 60) });
+  }
+  if (rendered) { const m = PLACEHOLDER.exec(t); if (m) out.push({ kind: "placeholder", fragment: m[0].slice(0, 60) }); }
+  return out;
+}
+// true when `s` (at least 4 non-space characters) stands verbatim in the task text on word boundaries (white space squeezed, case-sensitive; A352)
+export function taskHolds(task, s) {
+  if (task === null || task === undefined) return false;
+  const x = squeeze(s), T = squeeze(task);
+  return x.replace(/\s/g, "").length >= 4 && new RegExp(`(?<![\\p{L}\\p{N}_])${x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`, "u").test(T);
+}
+// blocks [{selector, text}] -> findings [{selector, text (bounded), kind, fragment}]; a block whose whole text TASK.md holds verbatim is exempt.
+export function rawMarkupBlocks(blocks, task = null, opts = {}) {
+  const out = [];
+  for (const b of blocks || []) {
+    const hits = rawMarkupIn(b.text, opts);
+    if (!hits.length || taskHolds(task, b.text)) continue;
+    out.push({ selector: b.selector || "body", text: squeeze(b.text).slice(0, 80), kind: hits[0].kind, fragment: hits[0].fragment });
   }
   return out;
 }
@@ -238,12 +368,20 @@ export function evaluateStatic(f, ctx) {
     }
   }
 
+  if (runStatic && wide) {
+    if (!Array.isArray(f.markupBlocks)) nm("design_raw_markup", "the probe supplied no text facts");
+    else {
+      const bs = rawMarkupBlocks(f.markupBlocks, ctx.task ?? null);
+      add("design_raw_markup", bs[0]?.selector || "body", bs.length, bs.length === 0, bs.length ? list(bs.map((b) => `${b.selector}: ${b.kind} ${JSON.stringify(b.fragment)} in "${b.text.slice(0, 40)}"`)) : "no raw Markdown syntax in the visible text");
+    }
+  }
+
   if (wide && ctx.language) {
     const lang = String(ctx.language.lang || f.lang || "");
     if (!lang) nm("design_untranslated", "the page language is unknown");
     else if (/^en(-|$)/i.test(lang)) na("design_untranslated", ENGLISH_PAGE_NOTE);
     else {
-      const bs = untranslatedBlocks(f.textBlocks, ctx.language.allow_text || []);
+      const bs = untranslatedBlocks(f.textBlocks, ctx.language.allow_text || [], ctx.language.task ?? null);
       add("design_untranslated", bs[0]?.selector || "body", bs.length, bs.length === 0, bs.length ? list(bs.map((b) => `${b.selector}: "${b.text}"`)) : `no English text block on a ${lang} page`);
     }
   }
@@ -331,7 +469,15 @@ export function assembleDesign(raw, c, sha, opts = {}) {
         for (const check of expectedChecks(pg, mode, vp.name)) push({ check, screen: pg.screen, viewport: vp.name, selector: "body", threshold: designThreshold(check, mode, vp.name), status: "not_measured", reason: rv?.error || "viewport not measured" });
         continue;
       }
-      for (const it of evaluateStatic(rv.facts, { mode, viewport: vp.name, static: pg.static, language: pg.language })) push({ ...it, screen: pg.screen, ...(ss ? { screenshot: ss } : {}) });
+      for (const it of evaluateStatic(rv.facts, { mode, viewport: vp.name, static: pg.static, task: opts.task ?? null, language: pg.language && { ...pg.language, task: opts.task ?? null } })) push({ ...it, screen: pg.screen, ...(ss ? { screenshot: ss } : {}) });
+      if (vp.name === "wide") {   // U7: what QA cannot judge, listed from the page facts (never from an agent's claim)
+        const lang = String(pg.language?.lang || rv.facts.lang || "");
+        if (lang && !/^en(-|$)/i.test(lang)) {
+          const tv = rv.facts.textVolume, tb = rv.facts.textBlocks || [];
+          (out.human_checks ||= []).push({ screen: pg.screen, path: pg.path, lang, kind: "language_naturalness", blocks: Number.isInteger(tv?.blocks) ? tv.blocks : tb.length, chars: Number.isInteger(tv?.chars) ? tv.chars : tb.reduce((a, b) => a + String(b.text || "").length, 0),
+            text: `language naturalness, tone and brand voice of the ${lang} prose on ${pg.path}: QA cannot judge them, the user confirms` });
+        }
+      }
       if (pg.language && vp.name === "wide" && /^tr(-|$)/i.test(String(pg.language.lang))) {   // A172: information only
         const hits = asciiTurkishWords(rv.facts.textBlocks, opts.ascii);
         if (hits.length) (out.language_notes ||= []).push({ screen: pg.screen, path: pg.path, lang: String(pg.language.lang), kind: "ascii_turkish", words: hits });
@@ -367,7 +513,40 @@ export function assembleDesign(raw, c, sha, opts = {}) {
     if (out.scenes.some((x) => x.id === sc.id) || out.not_measured.some((x) => x.check === "design_scene" && x.scene === sc.id)) continue;
     out.not_measured.push({ check: "design_scene", scene: sc.id, screen: pages.find((x) => x.path === sc.path)?.screen || sc.path, viewport: "wide", reason: mo?.error || "the tool supplied no scene result" });
   }
+  applyTextOnly(out, measured, rd, c, mode);
   return out;
+}
+
+// U7 (A380): the text-only profile, derived from what the page declares (its kind in `page_kinds`, copied from the UI spec) AND what was measured on it.
+// The page entry records the evidence (`text_only`); only a page measured free of visuals (no medium or background image of 80 px or more and no hero
+// visual at any design viewport, no raster image in the ledger probe) and of motion (0 animated elements in every measured phase; a mode that does not
+// count motion counts as none) has its hero and motion-layer items made not_applicable with the fixed note, and its image-ledger item too when the
+// page also has no self-hosted font. Anything else on the page, and every page not declared text-only, is exactly as before.
+function applyTextOnly(out, measured, rd, c, mode) {
+  for (const pg of measured.filter((x) => x.static)) {
+    const pk = pageKindOf(c.page_kinds, pg.path);
+    if (!pk || !pk.text_only) continue;
+    const rp = (rd.pages || []).find((x) => x.path === pg.path) || {};
+    const facts = DESIGN_VIEWPORTS.map((vp) => (rp.viewports || []).find((x) => x.viewport === vp.name)?.facts);
+    const media = facts.every((f) => f && Number.isInteger(f.media?.count) && f.hero && typeof f.hero.visual === "boolean")
+      ? facts.reduce((a, f) => a + f.media.count + (f.hero.visual ? 1 : 0), 0) : null;
+    const ledgerRan = Boolean(c.design?.image_ledger);
+    // without a configured ledger there is no image probe (null): the media count is the evidence; with one, its probe must have found no raster image
+    const images = ledgerRan && rp.ledger && Array.isArray(rp.ledger.images) ? rp.ledger.images.length : null;
+    const fonts = ledgerRan && rp.ledger && Number.isInteger(rp.ledger.fonts) ? rp.ledger.fonts : null;
+    const counted = (rd.motion?.items || []).filter((x) => x?.check === "design_motion_count" && (x.screen === pg.screen || x.screen === pg.path) && typeof x.value === "number" && Number.isFinite(x.value));
+    const motion = !designApplies("design_motion_count", mode) ? 0 : counted.length && !rd.motion?.error ? counted.reduce((a, x) => a + x.value, 0) : null;
+    const free = media === 0 && motion === 0 && (!ledgerRan || images === 0);
+    const applied = free ? TEXT_ONLY_CHECKS.filter((ch) => ch !== "design_image_ledger" || (ledgerRan && fonts === 0)) : [];
+    const entry = out.pages.find((x) => x.screen === pg.screen);
+    if (entry) entry.text_only = { kind: pk.kind, media, images, fonts, motion, applied };
+    if (!applied.length) continue;
+    for (const it of out.items) {
+      if ((it.screen !== pg.screen && it.screen !== pg.path) || !applied.includes(it.check) || it.status === "not_applicable") continue;
+      it.status = "not_applicable"; it.note = TEXT_ONLY_NOTE;
+      delete it.reason;
+    }
+  }
 }
 
 // An item from motion-audit or ledger: ids are reassigned, screenshots hashed, pass/fail recomputed from value and threshold.
@@ -544,6 +723,28 @@ export function designProbeSource() {
     }
   }
   const hero = { h1, action, visual: !!visualKind, visualKind: visualKind || "none" };
+  // U7 (A380): visual media anywhere on the page, for the text-only profile only (no check reads it otherwise). The safe side counts: a medium or a
+  // background image whose LARGER side is at least 80 px (a 1440x70 banner counts), a raster medium with a source but no box yet (a lazy image), a
+  // background image of body or html, a ::before/::after image (background or content url) of an element of 80 px or more, and a page larger than the
+  // probe's element cap (what it did not read may hold a visual). Not seen: shadow roots and iframes' own content.
+  const media = { count: 0, selectors: [] };
+  const mediaHit = (e, what) => { media.count++; if (media.selectors.length < 5) media.selectors.push(what || sel(e)); };
+  const big = (r) => Math.max(r.width, r.height) >= 80;
+  for (const e of document.querySelectorAll("img,svg,canvas,video,picture,iframe,object,embed,input[type=image]")) {
+    if (e.parentElement?.closest("svg")) continue;
+    const r = rect(e);
+    if (shown(e, true) && big(r)) mediaHit(e);
+    else if (r.width * r.height <= 1 && cs(e).display !== "none" && (e.currentSrc || e.getAttribute("src") || e.getAttribute("srcset") || e.getAttribute("data-src") || e.getAttribute("poster"))) mediaHit(e, `${sel(e)} (no box yet)`);
+  }
+  for (const e of [de, document.body]) if (e && /url\(/.test(cs(e).backgroundImage)) mediaHit(e);
+  for (const e of all) {
+    if (MEDIA.has(e.tagName)) continue;
+    const r = rect(e);
+    if (/url\(/.test(cs(e).backgroundImage) && shown(e, true) && big(r)) { mediaHit(e); continue; }
+    if (!big(r) || !shown(e, true)) continue;
+    for (const ps of ["::before", "::after"]) { const s = getComputedStyle(e, ps); if (/url\(/.test(s.backgroundImage) || /url\(/.test(s.content)) { mediaHit(e, `${sel(e)}${ps}`); break; } }
+  }
+  if (all.length >= 6000) mediaHit(document.body, "(page larger than the probe's element cap)");
 
   // browser surfaces
   const surfaces = [];
@@ -557,7 +758,11 @@ export function designProbeSource() {
   if (cells.length) { const bad = cells.filter((e) => !/tabular-nums/.test(cs(e).fontVariantNumeric) && !/tnum/.test(cs(e).fontFeatureSettings)); surfaces.push({ surface: "tabular-numerals", selector: bad[0] ? sel(bad[0]) : sel(cells[0]), problems: bad.length, note: `${bad.length} of ${cells.length} numeric table cell(s) lack tabular numerals` }); }
 
   // text blocks for the untranslated check
-  const textBlocks = texts.filter((e) => !e.closest("code,pre,kbd,samp,textarea,[translate=no]")).slice(0, 600).map((e) => ({ selector: sel(e), text: own(e).slice(0, 300) })).filter((b) => b.text.split(" ").length >= 4);
+  const literal = (e) => e.closest("code,pre,kbd,samp,textarea,[translate=no]");
+  const prose = texts.filter((e) => !literal(e));
+  const textVolume = { blocks: prose.length, chars: prose.reduce((a, e) => a + own(e).length, 0) };
+  const markupBlocks = prose.filter((e) => /\*\*|__|`|^#{1,6}\s|^[-*+]\s|\]\(|\{\{/.test(own(e))).slice(0, 100).map((e) => ({ selector: sel(e), text: own(e).slice(0, 300) }));
+  const textBlocks = texts.filter((e) => !e.closest("code,pre,kbd,samp,textarea,[translate=no]")).slice(0, 600).map((e) => ({ selector: sel(e), text: own(e).slice(0, 300), lang: e.closest("[lang]") && e.closest("[lang]") !== document.documentElement ? e.closest("[lang]").getAttribute("lang") || "" : "" })).filter((b) => b.text.split(" ").length >= 4);
 
   // ux (the high-severity rules a page can prove): alt text, form labels, control names, viewport meta
   const textOf = (id) => (document.getElementById(id)?.textContent || "").trim();
@@ -582,7 +787,7 @@ export function designProbeSource() {
   };
 
   return { url: location.href, lang: de.lang || "", vw, vh, docHeight: de.scrollHeight, headings, headingSizes: hsized.map((h) => h.size), largestHeading: largest ? sel(largest.e) : null,
-    bodySize, paragraphs, fonts, fontFaces, edge, edgeText, blocks, sections, hero, surfaces, textBlocks, ux };
+    bodySize, paragraphs, fonts, fontFaces, edge, edgeText, blocks, sections, hero, media, surfaces, textBlocks, markupBlocks, textVolume, ux };
 }
 export const DESIGN_PROBE = `(${designProbeSource.toString()})`;
 

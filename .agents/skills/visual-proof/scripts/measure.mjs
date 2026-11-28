@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CORE, CLASSES, MIN_VIEWPORTS, INTERACTION_CHECKS, SCHEMA, SEO_NOT_APPLICABLE_NOTE, SEO_SITE, requiredCells, validateReport } from "./validate-visual.mjs";
-import { DESIGN_MODES, DESIGN_PROBE, DESIGN_VIEWPORTS, assembleDesign, designPages, reusableJudgments } from "./design-audit.mjs";
+import { DESIGN_MODES, DESIGN_PROBE, DESIGN_VIEWPORTS, assembleDesign, checkPageKinds, designPages, reusableJudgments } from "./design-audit.mjs";
 // A172: the project's visual.ascii_turkish_words / visual.ascii_turkish_allow (.agents/config.yaml, the keys `cfg` reads), else the
 // defaults of design-audit.mjs. The file is looked for from the working directory and from the report folder upwards.
 export function asciiConfig(dirs) {
@@ -876,6 +876,7 @@ export function checkConfig(c) {
     }
   }
   if (c.design !== undefined) e.push(...checkDesignConfig(c, u));
+  if (c.page_kinds !== undefined) e.push(...checkPageKinds(c.page_kinds));
   for (const it of c.interactions || []) if (!it?.name || !INTERACTION_CHECKS.includes(it.check) || !it.screen || !it.state) e.push(`interaction ${it?.name}: needs name, check (${INTERACTION_CHECKS.join("|")}), screen, state`);
   for (const k of c.criteria || []) if (!/^AC-\d+$/.test(k?.id || "") || !Array.isArray(k.checks)) e.push("each criterion needs id AC-<n> and checks[]");
   return e;
@@ -943,6 +944,7 @@ export function assemble(raw, outDir, opt = {}) {
     network: raw.network || { interception: "none", blocked: [], same_origin_writes: [] },
     regression: raw.regression || { status: "not_available", reason: "not checked by measure.mjs; QA records the project's own snapshot command, if any" },
     criteria: [],
+    ...(Array.isArray(c.page_kinds) ? { page_kinds: c.page_kinds } : {}),
   };
   if (raw.tool.kind === "none") {
     Object.assign(report, { result: "UNSUPPORTED", unsupported_reason: raw.tool.reason || "no browser tooling" });
@@ -997,7 +999,7 @@ export function assemble(raw, outDir, opt = {}) {
   }
   if (c.design) {
     const unreadable = (p) => { throw new Error(`cannot read ${p}`); };
-    report.design = assembleDesign(raw, c, (p) => (existsSync(join(outDir, p)) ? sha(p) : unreadable(p)), { ascii: asciiConfig([process.cwd(), outDir]) });
+    report.design = assembleDesign(raw, c, (p) => (existsSync(join(outDir, p)) ? sha(p) : unreadable(p)), { ascii: asciiConfig([process.cwd(), outDir]), task: opt.task ?? null });
   }
   const v = validateReport({ ...report, result: "PASS" }, { root: outDir, allowTimeScale: opt.allowTimeScale });
   report.result = v.computed;
@@ -1052,7 +1054,7 @@ async function measureDesign(p, config, url, outDir, repo, shotName) {
         if (vp.name === "wide" && pg.static && d.image_ledger) {
           const images = await p.ev(IMAGES_PROBE, true);
           const fonts = (await p.ev(FONTS_PROBE, true)).filter((f) => f.self_hosted).map((f) => ({ file: f.file, family: f.family }));
-          rp.ledger = ledgerItems({ images, ledgerText, ledgerPath: d.image_ledger, screen: pg.screen, viewport: vp.name, fonts });
+          rp.ledger = { ...ledgerItems({ images, ledgerText, ledgerPath: d.image_ledger, screen: pg.screen, viewport: vp.name, fonts }), fonts: fonts.length };   // fonts: the text-only profile (A380)
         }
       } catch (e) { rv.error = e.message; delete rv.screenshot; delete rv.facts; }
     }
@@ -1132,7 +1134,7 @@ async function measure(config, outDir, tool, timeoutMs, noSandbox, repo = proces
 function arg(argv, name) { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; }
 
 async function main(argv) {
-  const usage = "usage: measure.mjs --detect [--repo DIR] | --config visual.json --out DIR [--repo DIR] [--browser PATH] [--timeout MS] [--no-sandbox] | --print-probe | --print-design-probe | --assemble raw.json --out DIR";
+  const usage = "usage: measure.mjs --detect [--repo DIR] | --config visual.json --out DIR [--repo DIR] [--browser PATH] [--timeout MS] [--no-sandbox] [--task TASK.md] | --print-probe | --print-design-probe | --assemble raw.json --out DIR";
   const repo = resolve(arg(argv, "--repo") || process.cwd());
   if (argv.includes("--print-probe")) { console.log(PROBE); return 0; }
   if (argv.includes("--print-design-probe")) { console.log(`${DESIGN_PROBE}()`); return 0; }
@@ -1158,7 +1160,9 @@ async function main(argv) {
     if (errs.length) { errs.forEach((e) => console.error(`config: ${e}`)); return 2; }
     mkdirSync(out, { recursive: true });
     const acceptScale = argv.includes("--accept-time-scale");
-    const report = assemble(raw, out, { allowTimeScale: acceptScale });
+    let task = null; // A352: the task's TASK.md, the one source of English text a criterion requires (lang="en", allow_text); a convenience, not a verified fact: the report is written by the QA agent
+    if (arg(argv, "--task")) { try { const buf = readFileSync(arg(argv, "--task")); task = buf.toString("utf8"); } catch { console.error(`measure: cannot read --task ${arg(argv, "--task")}`); return 2; } }
+    const report = assemble(raw, out, { allowTimeScale: acceptScale, task });
     let prev = null; // A200: the report of the last run in this folder (or --prev-report) is the design-audit cache
     try { prev = read(arg(argv, "--prev-report") || join(out, "report.json")); } catch { prev = null; }
     if (report.design && report.design.status === "run") report.design.inputs = designCacheInputs(repo);

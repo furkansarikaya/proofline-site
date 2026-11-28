@@ -5,6 +5,7 @@ import { statusBlockUpdate } from './statusblock.mjs';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { now } from './clock.mjs';
 import { approvalNormSpace, latestCapture, quoteLines, sortedNames } from './approvals.mjs';
+import { acceptedForms, askSpec, bytes, hedged, matchesAcceptedForm, reduceToAnswer, sameUiAsk, uiPick, userOnlyKind } from './answerforms.mjs';
 import { captureField, safeSession } from './capture.mjs';
 import { requireLead } from './approve.mjs';
 import { fail } from './errors.mjs';
@@ -18,16 +19,7 @@ import { latin1Buf } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
-// A347: the hedge check runs on decoded, folded TEXT (fold below), not on bytes. Whole words (the English list as before, and the Turkish whole words), then Turkish STEMS matched as
-// prefixes of a word (a Turkish word is inflected: değil, değildir; istemi, istemiyorum). A finite list, not language understanding; a "?" anywhere is a question, not an answer.
-const NEG_WORDS = "not|never|no|nope|n't|don't|dont|do not|only if|if|unless|but|except|until|yet|wait|without|maybe|reject|rejected|decline|declined|or|actually|instead|rather|değil|degil|hayır|hayir|reddet|reddediyorum|yerine|olmasın|olmasin|sadece eğer|sadece eger|ama|eğer|eger";
-const NEG_STEMS = 'değil|degil|istemi|istemem|yapma|etme|asla|fakat|ancak|bekle|bekli|iptal|vazgeç|vazgec|sanmam|emin|belki|hayir|reddet|olmasin|yerine|henüz|henuz';
-const NEG_WORD_RE = new RegExp(`(^|[^\\p{L}\\p{M}])(${NEG_WORDS})([^\\p{L}\\p{M}]|$)`, 'u');
-const NEG_STEM_RE = new RegExp(`(^|[^\\p{L}\\p{M}])(${NEG_STEMS})`, 'u');
-/** Does folded text hold a negation, a condition, a hedge or a question mark? @param {string} t */
-const hedgedText = (t) => t.includes('?') || NEG_WORD_RE.test(` ${t} `) || NEG_STEM_RE.test(` ${t} `);
-/** The same for a byte string (the form the core holds text in). @param {string} b */
-const hedged = (b) => hedgedText(fold(text(b)));
+export { acceptedForms, matchesAcceptedForm };   // the forms moved to the leaf module answerforms.mjs (A350); the importers of answer.mjs keep working
 
 /** `assumption_prompt_accepts PROMPT ID` @param {string} prompt @param {string} id */
 export function assumptionPromptAccepts(prompt, id) {
@@ -40,12 +32,6 @@ export function assumptionPromptAccepts(prompt, id) {
   return !hedged(` ${rest} `);
 }
 
-/** The user-only kind a question carries: SPLIT (the split override of freeze, A171), USER_ONLY (an intent scope or batch pre-flight question). @param {string[]} lines */
-function userOnlyKind(lines) {
-  for (const l of lines) { const m = /^[ \t]*(SPLIT|USER_ONLY):/.exec(l); if (m) return m[1]; }
-  return '';
-}
-
 /** The number of open questions (no answer file) that carry a user-only kind. @param {Context} ctx @param {string} dir */
 function openUserOnly(ctx, dir) {
   let c = 0;
@@ -54,45 +40,6 @@ function openUserOnly(ctx, dir) {
     if (userOnlyKind(fileLines(ctx, `${dir}/questions/${f}`)) !== '') c++;
   }
   return c;
-}
-
-/** A latin1 byte string (how the core holds text) as real text, and back. @param {string} s */
-const text = (s) => Buffer.from(s, 'latin1').toString('utf8').normalize('NFC');
-/** @param {string} s */
-const bytes = (s) => Buffer.from(s, 'utf8').toString('latin1');
-/** Case folding for answer forms: Turkish İ, I, ı and i all compare as i (an English "FIX IT" and a Turkish "KIZ" both match), then lower case. @param {string} s */
-const fold = (s) => s.replace(/[İIı]/g, 'i').toLocaleLowerCase('en-US');   // on DECODED text, never on a byte string (verify-fixes: ASCII-only case mapping of bytes); en-US so the locale cannot change the mapping
-
-/** The options line of a question as text, or null. @param {string[]} lines */
-function optionsLine(lines) {
-  for (const l of lines) { const t = text(l); if (/^[ \t]*(options|seçenekler|secenekler):/iu.test(t)) return t; }
-  return null;
-}
-/** The listed forms of a question as text, as written (quotes and a leading `a)` removed). @param {string[]} lines */
-function formsOf(lines) {
-  const opt = optionsLine(lines);
-  if (opt === null) return [];
-  return [...new Set(opt.slice(opt.indexOf(':') + 1).split(/\|/).map((x) => (/"([^"]+)"/.exec(x)?.[1] ?? x.trim().replace(/^[a-z]\)\s*/i, '').replace(/^['`]|['`]$/g, '')).trim()).filter((x) => x !== ''))];
-}
-/** The answer forms a question lists, as byte strings (for a message to the user). @param {string[]} lines */
-export function acceptedForms(lines) { return formsOf(lines).map(bytes); }
-
-/**
- * The answer forms a question lists: the items of its `options:` / `seçenekler:` line (separated by |, quotes and a leading `a)` removed). A
- * message is an accepted answer when, with case folded the Turkish way (A347) and the white space folded, it starts with exactly ONE listed form
- * (followed by the end or a non-letter) and the rest holds no negation or condition. Anything else (two forms, none, a hedge) records nothing.
- * Question and message are byte strings (A210 design): both are decoded to text for the comparison; the negation check runs on the bytes again.
- * @param {string} norm @param {string[]} lines
- */
-export function matchesAcceptedForm(norm, lines) {
-  const forms = [...new Set(formsOf(lines).map(fold))];
-  if (forms.length === 0 || norm.includes('?')) return false;
-  const msg = fold(text(norm)).replace(/^[ \t\n]+/, '').replace(/[.!]+$/, '');
-  const hits = forms.filter((f) => msg === f || (msg.startsWith(f) && !/[\p{L}\p{N}\p{M}]/u.test(msg.charAt(f.length))));
-  if (hits.length !== 1) return false;
-  // no OTHER listed form may be named anywhere in the message ("report it and fix it" gives neither decision)
-  if (forms.some((f) => f !== hits[0] && !hits[0].includes(f) && msg.includes(f))) return false;
-  return !hedgedText(` ${msg.slice(hits[0].length)} `);
 }
 
 const TOKEN_LINE = /^[ \t\n\v\f\r]*ASSUMPTION: ([^ \t\n\v\f\r]*)[ \t\n\v\f\r]*$/;
@@ -110,11 +57,12 @@ export function answer(ctx, args) {
   const q = `${dir}/questions/${String(Number(n.replace(/^0+/, '') || '0')).padStart(3, '0')}.md`;
   if (!isFile(q)) fail(`no question ${n} for ${id}`);
   const amend = mode === '--amend';
+  const ui = mode === '--ui';
   const prev = `${q.slice(0, -3)}.answer.md`;
   if (amend) { if (!existsSync(prev)) fail(`question ${n} has no answer to amend`); } else if (existsSync(prev)) fail(`question ${n} is already answered (a wrong answer is corrected with: agent.sh answer ${id} ${n} --amend, after the user's new message)`);
   const prompts = sharedDirOf(ctx, 'prompts');
   const consumed = () => (readBytes(`${prompts}/consumed`) ?? '').split('\n');
-  let text = ''; let cm = false; let used = ''; let src = ''; let pick = '';
+  let uiTool = ''; let text = ''; let cm = false; let used = ''; let src = ''; let pick = '';
   const handed = /** @type {{ promptCapture?: { session: string, time: number, sha256: string, text: string } }} */ (ctx.io).promptCapture;
   if (mode === '--captured' || amend) {
     // A210, #187 (option 2): an answer is the user's ONLY when the prompt hook records it, in process, from the message it is handling; the core never
@@ -140,6 +88,29 @@ export function answer(ctx, args) {
     if (consumed().includes(pick)) fail(`this message (${pick}) already answered another question`);
     text = Buffer.from(handed.text, 'utf8').toString('latin1');
     used = pick; src = pick;
+  } else if (ui) {
+    // A367 (issue 338 U1): the user's selection in the runtime's own option UI, handed over by the posttool hook in process (never by a command line: the io of a
+    // typed command has no uiAnswer). It is the user's answer only when the tool input the runtime ran is EXACTLY the input the control plane derives from this
+    // question (text, header, labels, descriptions), the question is a user-only question asked by this session, and this tool call has not answered anything yet.
+    // A381: the same for Codex's request_user_input (runtime `codex`): the ask-codex= block, keyed by the question id `q<N>`.
+    const given = /** @type {{ uiAnswer?: { runtime?: string, session: string, toolUseId: string, input: unknown, response: unknown } }} */ (ctx.io).uiAnswer;
+    if (!given) fail(`answer ${n} cannot be recorded as the user's from a command line: the runtime hook records a selection of the option UI; an answer the lead types is recorded as the lead's`);
+    cm = true;
+    const runtime = given.runtime ?? 'claude';
+    const spec = askSpec(fileLines(ctx, q));
+    if (spec === null) fail(`question ${n} is not offered as options (nothing is recorded)`);
+    const qid = `q${Number(n.replace(/^0+/, '') || '0')}`;
+    if (!sameUiAsk(runtime, given.input, spec, qid)) fail(`the question the user was shown is not the one stored for question ${n}: text, header and options must be exactly the ${runtime === 'codex' ? 'ask-codex=' : 'ask='} block (nothing is recorded)`);
+    const askedSession = gateField(ctx, q, 'asked_session');
+    if (askedSession === '' || safeSession(askedSession) !== safeSession(given.session)) fail(`question ${n} was not asked by the session that holds this selection (nothing is recorded)`);
+    if (typeof given.toolUseId !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(given.toolUseId)) fail('the selection has no tool call id (nothing is recorded)');
+    used = `ui:${given.toolUseId}`;
+    if (consumed().includes(used)) fail(`this tool call (${given.toolUseId}) already recorded an answer`);
+    const picked = uiPick(runtime, given.response, spec, qid);
+    if (picked === null) fail('the tool result holds no answer to this question (cancelled, refused, an error or another question; nothing is recorded)');
+    text = bytes(picked);
+    src = '';
+    uiTool = given.toolUseId;
   } else {
     text = readStdin(ctx);
   }
@@ -147,7 +118,7 @@ export function answer(ctx, args) {
   const tokLine = fileLines(ctx, q).map((l) => TOKEN_LINE.exec(l)).find((m) => m !== null);
   const tok = tokLine ? tokLine[1] : '';
   const tokId = tok.includes('@') ? tok.slice(0, tok.lastIndexOf('@')) : tok;
-  let acc = false; let by = 'lead';
+  let acc = false; let by = 'lead'; let resolved = '';   // resolved: the answer that was found inside a message that also held approvals (A350)
   let asked = gateField(ctx, q, 'asked_at'); if (!/^[0-9]+$/.test(asked)) asked = '';
   const norm = approvalNormSpace(text);
   const qtext = fileLines(ctx, q);
@@ -156,8 +127,11 @@ export function answer(ctx, args) {
     if (tok !== '' && assumptionPromptAccepts(norm, tokId)) acc = true;
     else if (tok === '' && userOnlyKind(qtext) !== '') {
       // a split override or another user-only question: the single open one, answered by one of the forms the question lists
-      if (openUserOnly(ctx, dir) !== 1) fail(`question ${n} is not the only open user-only question: ask the user again`);
-      if (!matchesAcceptedForm(norm, qtext)) fail(`this message is not one of the accepted answers of question ${n} (accepted: ${acceptedForms(qtext).map((f) => `"${f}"`).join(' | ')}; nothing is recorded; ask the user again)`);
+      if (!ui && openUserOnly(ctx, dir) !== 1) fail(`question ${n} is not the only open user-only question: ask the user again`);
+      // A350: the message may hold approvals beside the answer ("approve scope; böl", "approve plan, soru 1: b"): the approval segments are not part of the answer
+      const reduced = matchesAcceptedForm(norm, qtext) || ui ? norm : reduceToAnswer(ctx, id, text, qtext, Number(n.replace(/^0+/, '') || '0'));
+      if (reduced !== norm && reduced !== null) resolved = reduced;
+      if (reduced === null || !matchesAcceptedForm(approvalNormSpace(reduced), qtext)) fail(`this message is not one of the accepted answers of question ${n} (accepted: ${acceptedForms(qtext).map((f) => `"${f}"`).join(' | ')}; nothing is recorded; ask the user again)`);
       acc = true;
     } else if (tok === '') fail(`question ${n} is not a question the user answers through the prompt hook (the lead types the answer; it is recorded as the lead's)`);
     // the prompt hook tries every open user-only question with each message it handles: it records an acceptance or an accepted form and nothing else
@@ -166,7 +140,7 @@ export function answer(ctx, args) {
   let body = text;
   if (tok !== '' && /^accept/i.test(norm)) {
     if (acc) body = `accept ${tokId}\n`; else by = 'lead';
-  } else if (by === 'user') body = quoteLines(text);
+  } else if (by === 'user') body = `${quoteLines(text)}${resolved !== '' ? `${text.endsWith('\n') ? '' : '\n'}answer: ${resolved.replace(/[\n\r]+/g, ' ')}\n` : ''}`;
   let amends = '';
   if (amend) {
     let k = 1;
@@ -181,6 +155,7 @@ export function answer(ctx, args) {
   const t = now();
   let head = `answered_by: ${by}\ntime: ${t.iso}\nanswered_epoch: ${t.epoch}\n`;
   if (src !== '') head += `source_message: ${src}\n`;
+  if (uiTool !== '') head += `source: ui\ntool_use_id: ${uiTool}\n`;
   if (amends !== '') head += `amends: ${amends}\n`;
   if (ctx.cancelled()) fail('answer refused: the prompt hook stopped waiting for this step (its time budget ended)');
   writeFileSync(prev, latin1Buf(`${head}---\n${body}`));
@@ -192,12 +167,13 @@ export function answer(ctx, args) {
   const as = tokLine ? ` assumption=${tokLine[1]}` : '';
   const qbase = q.slice(q.lastIndexOf('/') + 1, -3);
   if (gatesEnforced(ctx, dir)) {
-    ledgerAppend(dir, ctx.role, amend ? 'answer-amend' : 'answer', '-', '-', `${qbase}.md answered_by=${by}${src !== '' ? ` source=${src}` : ''}${amends !== '' ? ` amends=${amends}` : ''}${as}`);
+    ledgerAppend(dir, ctx.role, amend ? 'answer-amend' : 'answer', '-', '-', `${qbase}.md answered_by=${by}${src !== '' ? ` source=${src}` : ''}${uiTool !== '' ? ` source=ui:${uiTool}` : ''}${amends !== '' ? ` amends=${amends}` : ''}${as}`);
     ctx.forget('file:');
   }
   statusBlock(ctx, id);
   ctx.out(`answer recorded: ${id} ${qbase} answered_by=${by}${amends !== '' ? ` (amends ${amends}, the old record is kept)` : ''}\n`);
   if (src !== '') ctx.out(`answer source: the user's message ${src} (${epochIso(src.slice(0, src.indexOf('-')))}): ${text.replace(/[ \t\n\v\f\r]+/g, ' ').slice(0, 80)}\n`);
+  if (uiTool !== '') ctx.out(`answer source: the user's selection in the option UI (${uiTool}): ${text.replace(/[ \t\n\v\f\r]+/g, ' ').slice(0, 80)}\n`);
   if (as !== '' && by !== 'user') ctx.out(`note:${as}: not an acceptance the user's own prompt carries (answered_by=${by}; the prompt must start with 'accept <id>' and hold no negation or condition), so the assumption stays unaccepted\n`);
   return 0;
 }

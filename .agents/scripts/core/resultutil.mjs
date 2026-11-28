@@ -4,6 +4,7 @@
 // evidence checks, the skill validators, the reproduced-evidence re-run, the evidence of an UNSUPPORTED result, the classification flip and the
 // per-step metrics.
 import { asciiLower, asciiUpper } from './shellglob.mjs';
+import { lintState } from './configset.mjs';
 import { closeSync, lstatSync, mkdtempSync, openSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -22,7 +23,7 @@ import { riskSignals } from './signals.mjs';
 import { verifyCommandTimeout } from './timeouts.mjs';
 import { listNames } from './ledger.mjs';
 import { metricsJson, metricsLine } from './runend.mjs';
-import { findCodexRollout, toolsRecord } from './toolstats.mjs';
+import { claudeUsage, findCodexRollout, tokenDelta, toolsRecord } from './toolstats.mjs';
 import { now } from './clock.mjs';
 import { unapprovedClearings } from './exceptionsapproval.mjs';
 
@@ -47,6 +48,32 @@ export function resultKind(role, res) {
 
 /** `finding_prefix ROLE KIND GATE` @param {string} role @param {string} kind @param {string} gate */
 export const findingPrefix = (role, kind, gate) => (kind === 'gate' && gate !== '' ? gate : role);
+
+/**
+ * The finding ids (as `idKey`) that records of GATE hold under another focus than FOCUS (A362, issue 338 C7). Finding ids stay `<GATE>-<n>` (the word of a risk focus in an id, such as
+ * `visual`, could not be named in a completion report, A341), so two focuses of one gate must not share an id: `submit` numbers a focus's findings above `otherFocusMaxId` and
+ * `record` refuses a finding id that one of these records holds.
+ * @param {Context} ctx @param {string} dir the run folder @param {string} gate @param {string} focus @returns {Map<string, string>} id key -> the record that holds it
+ */
+export function otherFocusIds(ctx, dir, gate, focus) {
+  /** @type {Map<string, string>} */ const out = new Map();
+  const gd = `${dir}/gates`;
+  for (const n of listNames(gd, /^[0-9]{3}-[A-Z_]+\.yaml$/)) {
+    const f = `${gd}/${n}`;
+    if (gateField(ctx, f, 'gate') !== gate || gateField(ctx, f, 'focus') === focus) continue;
+    for (const l of textLines(fileText(ctx, f) ?? '')) {
+      if (l.startsWith('finding: ')) { const id = l.slice('finding: '.length).split('|')[0]; if (!out.has(idKey(id))) out.set(idKey(id), n); }
+    }
+  }
+  return out;
+}
+
+/** The highest number among `otherFocusIds` of the gate, 0 when none. @param {Context} ctx @param {string} dir @param {string} gate @param {string} focus */
+export function otherFocusMaxId(ctx, dir, gate, focus) {
+  let max = 0;
+  for (const k of otherFocusIds(ctx, dir, gate, focus).keys()) { const n = Number(k.replace(/^[^]*-/, '')); if (n > max) max = n; }
+  return max;
+}
 
 /** `id_keys`: upper case, leading zeros of the number dropped. @param {string} id */
 export const idKey = (id) => asciiUpper(id).replace(/-0+([0-9])/g, '-$1');
@@ -335,7 +362,7 @@ export function planVerificationCommands(ctx, id) {
 /** `reproduce_allowed ID`: the commands the control plane may run again (A107). @param {Context} ctx @param {string} id */
 export function reproduceAllowed(ctx, id) {
   /** @type {string[]} */ const out = [];
-  for (const k of ['build', 'test', 'lint']) for (const c of ctx.config().cmds(`commands.${k}`)) if (c !== '') out.push(c);
+  for (const k of ['build', 'test', 'lint']) for (const c of ctx.config().cmds(`commands.${k}`)) if (c !== '' && !(k === 'lint' && lintState(ctx.config()) === 'none')) out.push(c);
   return [...out, ...planVerificationCommands(ctx, id)];
 }
 
@@ -590,17 +617,12 @@ export function metricsStep(ctx, id, role, focus, outcome, stepAgent, platform =
   let tin = '-'; let tout = '-'; let ttot = '-';
   const tp = started.length >= 1 ? started[0] : '';
   if (isLocalAbsolute(tp, platform) && /^.*\.jsonl$/.test(tp) && plainOrLinkFile(tp) && rt === 'claude') {
-    /** @type {Map<string, [number, number]>} */ const per = new Map();
-    for (const l of readFileSync(tp, 'latin1').split('\n')) {
-      if (!l.includes('"role":"assistant"')) continue;
-      const m = /"id":"msg_[A-Za-z0-9_]+"/.exec(l);
-      if (!m) continue;
-      let u = l.replace(/^[^]*"usage":\{/, '');
-      u = u.slice(0, 400);
-      const num = (/** @type {string} */ k) => { const mm = new RegExp(`"${k}":([0-9]+)`).exec(u); return mm ? Number(mm[1]) : 0; };
-      per.set(m[0], [num('input_tokens') + num('cache_creation_input_tokens'), num('output_tokens')]);
+    // C8f: the log is cumulative (a resumed agent writes on into the same file), so this record takes what the log gained since the previous record of it
+    const used = claudeUsage(tp);
+    if (used !== null) {
+      const d = ctx.config().get('metrics', 'on') === 'off' ? used : tokenDelta(ctx, tp, used);
+      tin = String(d.tin); tout = String(d.tout); ttot = String(d.tin + d.tout);
     }
-    if (per.size > 0) { let a = 0; let b = 0; for (const [i, o] of per.values()) { a += i; b += o; } tin = String(a); tout = String(b); ttot = String(a + b); }
   }
   metricsJson(ctx, ['step', id, role, focus, gateOf(ctx, role, focus, id), rt === '' ? '-' : rt, model === '' ? '-' : model, dur, tin, tout, ttot, '-', '-', '-', '-', outcome]);
   // A235: the tool calls and result bytes of the same session log, in a file of their own (records.jsonl keeps its format)

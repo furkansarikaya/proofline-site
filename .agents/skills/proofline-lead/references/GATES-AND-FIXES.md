@@ -22,6 +22,8 @@ gates; `gate.<GATE>=` their status. Never compute the tier or the gate set yours
 Dispatch every non-passing gate role in parallel (at most `budgets.max_parallel_reviewers` at once) after
 `A secret-scan`. Gates have no order. Then `A pipeline <ID>` and `A next <ID>`.
 
+Advisory request (A373): when `A next` prints `agent.sh advisory-check <ID>` before a `--focus dependencies` dispatch (only when the user set `security.advisory_check: on`), run it once before that dispatch. It is the control plane's one counted request (the security reviewer has no network and reads `ADVISORY_CHECK.json`); never run it in the user's name, never edit `security.*` yourself, and tell the user in one line when it says `not_run` and why.
+
 ## 2. Status -> action
 
 | `gate.<G>=` | Action |
@@ -37,13 +39,13 @@ re-run it on a weaker model (D7).
 
 ## 3. Fix loop
 
-`next` prints `agent.sh handoff <ID> IMPLEMENTING (fix round <n>; findings of: <GATES>)`.
+`next` prints `agent.sh handoff <ID> IMPLEMENTING (fix round <n>; findings of: <GATES>)`. After a `reopen`, `next` prints a `note=` line instead: the findings recorded before the reopen still describe the unchanged content, and the same `handoff <ID> IMPLEMENTING` opens the fix round from them without dispatching those gates again (A353). To have the same tree reviewed again without a code change, `A handoff <ID> IMPLEMENTED --re-review` with a `reason:` on stdin (once per finding record).
 
 1. **Diagnose** each blocking finding from its row only: implementation defect -> fix round;
    plan or evidence defect (a row on PLAN.md or another control artifact, e.g. the plan's `## Verification
    commands` do not cover an AC) -> `next` prints `amend PLAN.md ## Verification commands` instead of a fix
    round: write `amendments/<NNN>.md`, edit PLAN.md (the lead owns both; `amend` works from CODE_DONE only),
-   `agent.sh refreeze <ID> <AMENDMENT>`. A plan test name that still has no duration after GREEN is re-recorded with the project test command (`handoff IMPLEMENTED` says the plan wording is probably wrong) has the same remedy, also from IMPLEMENTING (the `amend` command is CODE_DONE only; the `GREEN rerun` applies only after a REVIEW_TESTS failure): put the real quoted test title before the dash. A `scope` approval is needed only if the amendment adds scope
+   `agent.sh refreeze <ID> <AMENDMENT>`. A plan test name that still has no duration after GREEN is re-recorded with the project test command (`handoff IMPLEMENTED` says the plan wording is probably wrong) has the same remedy, also from IMPLEMENTING (the `amend` command is CODE_DONE only; the `GREEN rerun` applies only after a REVIEW_TESTS failure): put the real quoted test title before the dash. (A358: at `handoff IMPLEMENTED` the control plane runs the plan-listed Verification commands itself and records the durations under the plan's test names; you re-record GREEN by hand only when a plan test still has no duration after that, and a listed command that fails is a normal fix.) A `scope` approval is needed only if the amendment adds scope
    paths. The refreeze is not the end: the new plan hash voids the worker evidence and every gate, so
    `dispatch.sh <ID> implementer` re-records RED and GREEN (a real failing test, then a real change; a path
    with a `tdd_exemption` needs none), then `handoff <ID> IMPLEMENTED`, then every gate again, VERIFY
@@ -63,12 +65,29 @@ re-run it on a weaker model (D7).
    `A refreeze`; `amend` is for CODE_DONE/DONE runs only.
 4. `A handoff <ID> IMPLEMENTED`, `A tier <ID>`, `A pipeline <ID>`. Every gate is now `stale` or `missing`
    (any byte change); re-run exactly the gates that are not `pass`/`waived`.
-5. Round 2 sets `escalation=yes`; `decide` adds `fix_round_2` (stronger model for the implementer and the
-   re-run gates). Never pass a stronger model by hand.
+5. Round 2 sets `escalation=yes`; `decide` adds `fix_round_2` (a stronger effort step for the implementer and the
+   re-run gates; a repeated role never runs above its first attempt or `execution_policy.repeat_model_cap`, A362). Never pass a stronger model by hand.
 6. **Exhausted:** after `review.max_fix_rounds` rounds with open findings, `next` prints
    `agent.sh terminate <ID> FAILED`. Run it with stdin `reason: <specific>` and `evidence: <open finding ids
    and the rounds used>`; report every open finding and why it stayed open; commit and push stay locked.
    Never open another round, never ask for a waiver to escape the bound.
+7. **Test review cap (A359, A379).** The tests review loop has its own caps: the plan's `## Test review budget` `rounds`
+   (else `test_trust.review_rounds`) and `minutes` (else `test_trust.review_minutes`), the minutes counted by the
+   control plane from the loop's first recorded tests reviewer dispatch (so record it: `dispatch.sh`, or
+   `decide <ID> reviewer --focus tests --agent-path` right before the Agent call). When `handoff <ID> IMPLEMENTING` or `--re-review` says
+   `test review cap reached`, REVIEW_TESTS still fails and nothing passes: relay the recorded question
+   (`agent.sh questions <ID>`) once, verbatim. A larger cap is an amendment of the plan's `## Test review budget`
+   (the usual `amend`/`refreeze` and the user's approval); accepting residual survivors is `agent.sh waive` with
+   the user's own words naming each mutant (never SECURITY or SECRETS); otherwise `agent.sh terminate`. Do not
+   type a cap yourself, and do not run `raise-budget` for a budget the user already approved: the control plane
+   applies it at the freeze and at `handoff IMPLEMENTED`.
+8. **Weight (A364).** `agent.sh pipeline <ID>` prints `profile=light|full`, `mutation_testing=on|off` and `design_group=optional|off`
+   (with `profile_reason=` when full) and `max_fix_rounds`, `max_mutants` of the class (COMPLEX and CRITICAL 3 and 30, else 2 and 20). Light
+   (type content or docs, TRIVIAL or STANDARD, only documentation text and images in the plan and the diff) only removes the mutation budget
+   approval need and, by your instruction, the mutation testing of REVIEW_TESTS and the optional design group of QA visual (the control plane does not enforce
+   that they skip them): tell the reviewer and QA so in the dispatch, from that output, never from
+   your own judgement. Every gate stays. The plan approval request prints a forecast from earlier runs of the class and the test review
+   budget: relay both verbatim. `max_scope_paths` does not count tests and fixtures.
 
 ## 4. Waivers
 

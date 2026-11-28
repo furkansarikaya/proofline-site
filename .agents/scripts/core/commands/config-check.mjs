@@ -6,7 +6,7 @@
 
 import { resolveTrailer } from '../committrailer.mjs';
 
-const TOP = /^(proofline_version|canonical_branch|default_topology|profile|runtime|failover|autonomy|review|git|approval|commands|tasks|design_docs|local_state|worktree|archive|verification|metrics|test_trust|writing|product|performance|budgets|capabilities|dispatch|default_mode|active_run_file|policy_source|knowledge_scope_root|safety|pipelines|execution_policy|database|hook|fingerprint|risk|security|contract|batch|validation|visual|rules|timeouts|test_budgets|test_stability)$/;
+const TOP = /^(proofline_version|codex|canonical_branch|default_topology|profile|runtime|failover|autonomy|review|git|approval|commands|tasks|design_docs|local_state|worktree|archive|verification|metrics|test_trust|writing|product|performance|budgets|capabilities|dispatch|default_mode|active_run_file|policy_source|knowledge_scope_root|safety|pipelines|execution_policy|database|hook|fingerprint|risk|security|contract|batch|validation|visual|rules|timeouts|test_budgets|test_stability|profiles|output_cap_bytes)$/;
 const DIGITS = /^[0-9]+$/;
 const HOOK_EVENT_TIMEOUT = /^hook\.(session|prompt|pretool|posttool|subagent_start|subagent_stop|stop)_timeout_seconds$/;
 const REL_UP = /(^|\/)\.\.(\/|$)/;
@@ -72,6 +72,11 @@ export function checkConfigLines(lines) {
     }
     if (k === 'risk.unsupported') en(k, v, 'block|report');
     if (top === 'validation' && k !== 'validation' && !/^validation\.(entry_words|entry_candidates|entry_input|entry_new|entry_output|entry_skip|code_patterns)$/.test(k)) bad(`unknown validation key: ${k} (want validation.entry_words, entry_candidates, entry_input, entry_new, entry_output, entry_skip or code_patterns)`);
+    if (top === 'codex' && k !== 'codex' && k !== 'codex.sandbox') {
+      if (k === 'codex.sandbox.network' || k === 'codex.sandbox.local_server') en(k, v, 'on|off');
+      else if (k === 'codex.sandbox.failover') en(k, v, 'claude|off');
+      else bad(`unknown codex key: ${k} (want codex.sandbox.network, codex.sandbox.local_server or codex.sandbox.failover)`);
+    }
     if (top === 'rules' && k !== 'rules') { if (!/^rules\.(budget_bytes|unused_after_reviews)$/.test(k)) bad(`unknown rules key: ${k} (want rules.budget_bytes or rules.unused_after_reviews)`); else num(k, v); }
     if (top === 'visual' && k !== 'visual') { if (!/^visual\.(ascii_turkish_words|ascii_turkish_allow)$/.test(k)) bad(`unknown visual key: ${k} (want visual.ascii_turkish_words or visual.ascii_turkish_allow)`); else if (!/^[A-Za-z]*([ ,]+[A-Za-z]+)*[ ,]*$/.test(v)) bad(`${k} must be ASCII words separated by spaces: ${v}`); }
     if (top === 'contract' && k !== 'contract' && !/^contract\.(paths|ignore)$/.test(k)) bad(`unknown contract key: ${k} (want contract.paths or contract.ignore)`);
@@ -89,6 +94,7 @@ export function checkConfigLines(lines) {
     else if (k === 'profile') en(k, v, 'max|balanced|economy');
     else if (/^runtime\.(lead|worker|reviewers)$/.test(k) || /^runtime\.roles\./.test(k)) en(k, v, 'claude|codex');
     else if (k === 'failover') en(k, v, 'auto|ask|off');
+    else if (k === 'output_cap_bytes') { num(k, v); if (DIGITS.test(v) && n0(v) !== 0 && n0(v) < 200) bad(`${k} is 0 (no cap) or at least 200: ${v}`); }
     else if (/^autonomy\./.test(k)) { if (!/^(TRIVIAL|STANDARD|COMPLEX|CRITICAL)$/.test(P(2))) bad(`unknown class under autonomy: ${P(2)}`); en(k, v, 'autonomous|supervised'); }
     else if (k === 'review.waiver_followup') en(k, v, 'none|task');
     else if (/^review\.(max_fix_rounds|small_max_files|small_max_lines)$/.test(k) || /^(test_trust|budgets|performance)\./.test(k)) num(k, v);
@@ -122,6 +128,7 @@ export function checkConfigLines(lines) {
       } else bad(`unknown design_docs.design key: ${k} (want shared or surfaces.<name>.doc|paths|mode)`);
     }
     else if (k === 'local_state' || k === 'metrics') en(k, v, 'on|off');
+    else if (k === 'security.advisory_check') en(k, v, 'on|off');
     else if (k === 'writing.profile') en(k, v, 'auto|ste|plain');
     else if (k === 'writing.strictness') en(k, v, 'relaxed|strict');
     else if (top === 'writing' && k !== 'writing') bad(`unknown writing key: ${k} (want writing.profile or writing.strictness)`);
@@ -131,6 +138,12 @@ export function checkConfigLines(lines) {
     else if (/^pipelines\.[A-Z]+\.(evidence|qa|architect)$/.test(k)) en(k, v, 'yes|no');
     else if (/^pipelines\.[A-Z]+\.review$/.test(k)) en(k, v, 'yes|no|optional');
     else if (/^pipelines\.[A-Z]+\.(max_explorers|max_scope_paths)$/.test(k)) num(k, v);
+    else if (/^pipelines\.[A-Z]+\.(max_fix_rounds|mutation_budget)$/.test(k)) { num(k, v); if (DIGITS.test(v) && n0(v) < 1) bad(`${k} must be at least 1`); else if (k.endsWith('max_fix_rounds') && DIGITS.test(v) && n0(v) > 10) bad(`${k} is at most 10`); }
+    else if (k === 'profiles.light.types') { if (!/^(content|docs)( (content|docs))*$/.test(v)) bad(`profiles.light.types lists content and docs only: ${v}`); }
+    else if (k === 'profiles.light.classes') { if (!/^(TRIVIAL|STANDARD)( (TRIVIAL|STANDARD))*$/.test(v)) bad(`profiles.light.classes lists TRIVIAL and STANDARD only (COMPLEX and CRITICAL are never light): ${v}`); }
+    else if (k === 'profiles.light.content_globs') { if (/(^| )\//.test(v) || /(^|[ /])\.\.([ /]|$)/.test(v) || v === '') bad('profiles.light.content_globs must be project-relative globs'); }
+    else if (k === 'profiles.light.never_paths') { if (/(^| )\//.test(v) || /(^|[ /])\.\.([ /]|$)/.test(v)) bad('profiles.light.never_paths must be project-relative globs'); }
+    else if (top === 'profiles' && k !== 'profiles' && k !== 'profiles.light') bad(`unknown profiles key: ${k} (want profiles.light.types, classes or never_paths)`);
     else if (/^pipelines\.[A-Z]+\.dispatch_timeout_seconds$/.test(k)) { num(k, v); if (DIGITS.test(v) && (n0(v) < 30 || n0(v) > 28800)) bad(`${k} must be 30 to 28800`); }
     else if (/^capabilities\.[^.]+\.[^.]+$/.test(k)) en(k, v, '1|2|3');
     else if (k === 'execution_policy.max_context_bytes' || k === 'execution_policy.revision') num(k, v);

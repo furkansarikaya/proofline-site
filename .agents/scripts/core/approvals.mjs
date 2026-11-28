@@ -10,12 +10,12 @@ import * as proc from './proc.mjs';
 import { isDir as isDirectory, isFile } from './paths.mjs';
 import { captureField } from './capture.mjs';
 import { now } from './clock.mjs';
-import { WS, gateField, gatesEnforced, readBytes, textLines } from './records.mjs';
+import { WS, fileLines, gateField, gatesEnforced, readBytes, textLines } from './records.mjs';
 import { runDir } from './runs.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
-const SHARED_NAMES = ['batch', 'approvals', 'metrics', 'friction', 'prompts'];
+const SHARED_NAMES = ['batch', 'approvals', 'metrics', 'friction', 'prompts', 'standing'];
 
 /** `shared_dir NAME` @param {Context} ctx @param {string} name */
 export function sharedDirOf(ctx, name) { return `${ctx.sharedMain()}/.agents/local/${name}`; }
@@ -166,6 +166,8 @@ export function rationaleLineIn(id, text) {
 // normalisation is ASCII only and locale independent, exactly as the `LC_ALL=C tr | sed` pipelines were.
 
 export const APPROVAL_PHRASES_DEFAULT = 'approve, approved, yes, ok, okay, go ahead, lgtm, commit it, push it, onay, onaylıyorum, onayliyorum, onaylandı, onaylandi, onayladım, onayladim, evet, tamam, olur';
+/** Words of refusal, doubt and delay (the multi-approval scan, approve.mjs, uses the same list): never part of a run name that is accepted without a digit (A350 round 3). */
+export const HEDGE_WORDS = ' not no never dont cant wont if unless but maybe wait hold however hayir degil yok ama eger ancak fakat sonra bekle emin cancel undo stop ignore nope nah revoke reject withdraw abort halt disregard cannot isnt shouldnt negative refuse deny denied oppose jk iptal vazgectim hmm ';
 export const APPROVAL_FILLERS = 'the, a, an, it, this, please, for, with, to, and, lütfen, lutfen, bu, planı, plani, için, icin';
 const FILLERS_BYTES = Buffer.from(APPROVAL_FILLERS, 'utf8').toString('latin1');
 
@@ -272,13 +274,128 @@ export function approvalExample(kind) {
   return `"${cap(all[0] ?? '')}" | "${cap(tr)}"`;
 }
 
+/** A regular file that is not a symbolic link. @param {string} f */
+function plainFile(f) { try { return lstatSync(f).isFile(); } catch { return false; } }
+
+/**
+ * Is this folder a REAL run (A350, round 2)? A folder name proves nothing (an agent can create any folder), so a run is named in a reply only when the control plane's own record
+ * is there: `RUN.yaml` is a regular file whose `task:` section carries `  id: <the folder name>` (the line `start` writes, runstart.mjs) and a request that passes the check below is open.
+ * @param {Context} ctx @param {string} dir the run folder @param {string} id
+ */
+function realRun(ctx, dir, id) {
+  const f = `${dir}/RUN.yaml`;
+  if (!plainFile(f)) return false;
+  let inTask = false;
+  for (const l of fileLines(ctx, f)) {
+    if (/^[A-Za-z_]/.test(l)) inTask = l === 'task:';
+    else if (inTask && l === `  id: ${id}`) return true;
+  }
+  return false;
+}
+
+/**
+ * Is this request file one `request-approval` wrote: a regular file named `NNN-request-<slug>.yaml` whose `kind` is a valid approval kind with that slug, with a `bound` and a numeric
+ * `requested_at` (the three lines `request-approval` writes)? The same shape test as the known-issue approval check (kirules.mjs `approvalOk`).
+ * @param {Context} ctx @param {string} dir @param {string} name
+ */
+function validRequestFile(ctx, dir, name) {
+  const m = /^[0-9]{3}-request-(.+)\.yaml$/.exec(name);
+  if (!m || !plainFile(`${dir}/${name}`)) return false;
+  const kind = gateField(ctx, `${dir}/${name}`, 'kind');
+  return validApprovalKind(kind) && kindSlug(kind) === m[1] && gateField(ctx, `${dir}/${name}`, 'bound') !== '' && /^[0-9]+$/.test(gateField(ctx, `${dir}/${name}`, 'requested_at'));
+}
+
+/**
+ * Does this approvals folder hold a valid request that no approval answers yet (`pendingRequest` rule: the newest request of a kind is open while no approval file of that kind has a number at or above it)?
+ * @param {Context} ctx @param {string} dir
+ */
+function hasValidOpenRequest(ctx, dir) {
+  const all = sortedNames(dir, /^[0-9]{3}-.*\.yaml$/);
+  /** @type {Map<string, string>} */ const newest = new Map();
+  for (const n of all) {
+    const m = /^([0-9]{3})-request-(.*)\.yaml$/.exec(n);
+    if (m && m[1] > (newest.get(m[2]) ?? '')) newest.set(m[2], m[1]);
+  }
+  for (const [slug, num] of newest) {
+    if (!validRequestFile(ctx, dir, `${num}-request-${slug}.yaml`)) continue;
+    if (!all.some((n) => { const a = /^([0-9]{3})-(.*)\.yaml$/.exec(n); return a !== null && a[2] === slug && a[1] >= num; })) return true;
+  }
+  return false;
+}
+
+/**
+ * Did THIS message approve here already? A record that `approve` wrote for this capture: regular file `NNN-<slug>.yaml`, kind valid with that slug, answered_by user, source prompt_capture,
+ * the capture id of this message and a request that is a valid request file (the shape test of kirules.mjs `approvalOk`).
+ * @param {Context} ctx @param {string} dir @param {string} captureId
+ */
+function approvedByThisMessage(ctx, dir, captureId) {
+  for (const n of sortedNames(dir, /^[0-9]{3}-(?!request-).*\.yaml$/)) {
+    const f = `${dir}/${n}`;
+    if (!plainFile(f)) continue;
+    const kind = gateField(ctx, f, 'kind');
+    if (!validApprovalKind(kind) || `${n.slice(0, 3)}-${kindSlug(kind)}.yaml` !== n) continue;
+    if (gateField(ctx, f, 'answered_by') !== 'user' || gateField(ctx, f, 'source') !== 'prompt_capture' || gateField(ctx, f, 'capture_id') !== captureId) continue;
+    if (validRequestFile(ctx, dir, gateField(ctx, f, 'request'))) return true;
+  }
+  return false;
+}
+
+/**
+ * The run ids a reply may name besides the kind's own words (A350). A STRUCTURAL rule, no word list (a list of "negation words" is a losing game: the reviewer found twenty more): an
+ * id counts only when it contains a digit (so no ordinary English or Turkish word is ever a run name) and it is (a) the run being checked (RUNID) or (b) a REAL run (`realRun`: the control
+ * plane's RUN.yaml names it) that has a valid request still open or that this very message has already approved (each run is checked in its own process, so an earlier run of the same reply
+ * must still count). Every other word of the reply stays an ordinary word, judged by the phrase, filler and kind lists like before. The words are normalised like the reply.
+ * Round 3: run ids are task ids and need no digit (`add-login`), so the run BEING CHECKED is also a name without a digit, when it is a real run with a valid open request and neither the whole id nor any
+ * part split on `-` and `_` is an ordinary grammar word (`plain`: phrase, kind, filler or hedge word). Other runs still need a digit.
+ * @param {Context} ctx @param {string} runId @param {(w: string) => boolean} [plain] @returns {Set<string>}
+ */
+export function knownRunWords(ctx, runId, plain = () => true) {
+  /** @type {Set<string>} */ const out = new Set();
+  if (typeof ctx.root !== 'string' || typeof ctx.sharedMain !== 'function') return out;   // a lexical check without a project (the e2e grammar probe) knows no runs
+  if (/^[A-Za-z0-9_-]*[0-9][A-Za-z0-9_-]*$/.test(runId)) out.add(approvalNorm(runId));
+  const cap = /** @type {{ promptCapture?: { session: string, time: number, sha256: string } }} */ (ctx.io).promptCapture;
+  const captureId = cap ? `${cap.session}:${cap.time}:${cap.sha256}` : '';
+  /** @param {string} d */
+  const addReal = (d) => {
+    for (const n of sortedNames(d, /^[A-Za-z0-9_-]*[0-9][A-Za-z0-9_-]*$/)) {
+      const ad = `${d}/${n}/approvals`;
+      if (realRun(ctx, `${d}/${n}`, n) && (hasValidOpenRequest(ctx, ad) || (captureId !== '' && approvedByThisMessage(ctx, ad, captureId)))) out.add(approvalNorm(n));
+    }
+  };
+  const checked = approvalNorm(runId);
+  const digitless = /^[A-Za-z0-9_-]+$/.test(runId) && !/[0-9]/.test(runId) && !plain(checked) && !checked.split(/[-_]/).some((p) => p !== '' && plain(p));
+  /** @param {string} d */
+  const addChecked = (d) => {
+    const ad = `${d}/${runId}/approvals`;
+    if (realRun(ctx, `${d}/${runId}`, runId) && (hasValidOpenRequest(ctx, ad) || (captureId !== '' && approvedByThisMessage(ctx, ad, captureId)))) out.add(checked);
+  };
+  /** @param {string} d */
+  const addAll = (d) => { addReal(d); if (digitless) addChecked(d); };
+  addAll(`${ctx.root}/.agents/runs`);
+  const main = ctx.sharedMain();
+  addAll(`${main}/.agents/runs`);
+  const wt = `${main}/.agents/local/worktrees`;
+  for (const w of sortedNames(wt, /^[A-Za-z0-9_.-]+$/)) addAll(`${wt}/${w}/.agents/runs`);
+  return out;
+}
+
+/** How many requests of a named kind (`rationale:`, `rule:`, `reopen:`) are open for the run and the no-run scope; 0 for a lexical check without a project. @param {Context} ctx @param {string} runId @param {string} prefix */
+function openOfKind(ctx, runId, prefix) {
+  if (typeof ctx.root !== 'string' || typeof ctx.sharedMain !== 'function') return 0;
+  // counted ONCE per command: the approvals one reply records answer their requests, and the next kind of the same reply must be judged by the count the reply was given
+  return ctx.once(`openkind:${runId}:${prefix}`, () => new Set(approvalPendingPairs(ctx, runId).filter(([, k]) => k.startsWith(prefix)).map(([t, k]) => `${t} ${k}`)).size);
+}
+
 /**
  * `text_has_approval TEXTFILE KIND [RUNID]` on the text itself: a positive grammar (A108). After normalisation every word must be a word of an
  * allowlisted phrase, of the kind's own words or a filler; the reply holds a whole phrase and a kind word, and no question mark. Any other word
  * makes it ambiguous. A reply equal to a full approval sentence of the kind approves as it is.
- * @param {Context} ctx @param {string} rawText the text as read from the file (a byte string) @param {string} kind @param {string} [runId]
+ * A350: (a) a word that is a run id by the structural rule of `knownRunWords` (digit in the id; the run checked, or a real run with a valid open request) may stand in the reply, but only when the reply names the run it is checked for (RUNID): a reply that names
+ * other runs and not this one approves nothing here; a RUNID of `-` (no run) allows no run name; RUNID '' (a lexical check) allows any run name. (b) WITHKINDS: the words of other
+ * open kinds are allowed beside the kind's own, so one phrase may approve several open kinds ("approve plan and scope"), but each kind must be named: its own word is still required.
+ * @param {Context} ctx @param {string} rawText the text as read from the file (a byte string) @param {string} kind @param {string} [runId] @param {string[]} [withKinds]
  */
-export function textHasApproval(ctx, rawText, kind, runId = '') {
+export function textHasApproval(ctx, rawText, kind, runId = '', withKinds = []) {
   const raw = rawText.replace(/\n+$/, '');
   if (raw.includes('?')) return false;
   const n = approvalNorm(`${raw}\n`);
@@ -288,10 +405,30 @@ export function textHasApproval(ctx, rawText, kind, runId = '') {
   if (full.includes(n)) return true;
   const pl = approvalPhrases(ctx).split(',').map(approvalNorm);
   const kw = approvalNorm(`${kindWords(kind)}\n`);
-  const ok = ` ${pl.join(' ').replace(/ +$/, '')} ${kw} ${approvalNorm(`${FILLERS_BYTES}\n`)} `;
+  const more = withKinds.map((k) => approvalNorm(`${kindWords(k)}\n`)).join(' ');
+  // A361: `standing` (and the Turkish kalici) is an allowed word of a rationale or waive approval: it is the user's explicit decision to keep the approval for the project
+  const stand = /^(rationale|waive):/.test(kind) ? ` standing kalici ${approvalNorm(bs('kalıcı\n'))}` : '';
+  const ok = ` ${pl.join(' ').replace(/ +$/, '')} ${kw} ${more} ${approvalNorm(`${FILLERS_BYTES}\n`)}${stand} `;
   // `tha_pl` is a command substitution: trailing newlines are gone, so a trailing empty phrase vanishes with them
   const okWords = new Set(ok.split(' ').filter((w) => w !== ''));
-  for (const t of n.split(' ')) if (!okWords.has(t)) return false;
+  /** @type {Set<string> | null} */ let runs = null;
+  /** @type {Set<string>} */ const named = new Set();
+  for (const t of n.split(' ')) {
+    if (okWords.has(t)) continue;
+    if (runId !== '-') { runs ??= knownRunWords(ctx, runId, (w) => okWords.has(w) || HEDGE_WORDS.includes(` ${w} `)); if (runs.has(t)) { named.add(t); continue; } }
+    return false;
+  }
+  if (named.size > 0 && runId !== '' && !named.has(approvalNorm(runId))) return false;
+  // A361: beside other open kinds, a kind that has a name (rationale:ID, rule:ID, reopen:ID) must be named itself: "approve rationale a" never approves the open rationale b only because
+  // the word `rationale` and b's name are allowed words of the same reply
+  // and it is named AFTER the type word (the id-list form "approve rationale a b"): "approve a rationale" does not name the rationale `a`
+  // ... and only while MORE THAN ONE request of that kind is open: with exactly one open, the bare kind word approves it as it always did
+  if (/^(rationale|rule|reopen):/.test(kind) && !full.includes(n) && openOfKind(ctx, runId, kind.slice(0, kind.indexOf(':') + 1)) > 1) {
+    const toks = n.split(' ');
+    const ti = toks.indexOf(kw.split(' ')[0]);
+    const after = new Set(ti < 0 ? [] : toks.slice(ti + 1));
+    if (!kw.split(' ').slice(1).every((w) => w !== '' && after.has(w))) return false;
+  }
   let hit = false;
   for (const p of pl) { if (p !== '' && low.includes(` ${p} `)) { hit = true; break; } }
   if (!hit) return false;

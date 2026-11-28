@@ -47,6 +47,10 @@
 - `design` (optional, 0.0.27, A170): `{ "visitor_mode": "persuade|operate|read|experience", "screens": ["index.html"], "languages": [{ "path": "tr/index.html", "lang": "tr", "allow_text": ["brand name"] }], "image_ledger": "docs/design/IMAGES.md", "scenes": [{ "id": "story", "path": "index.html", "selector": "#story", "viewports": ["desktop", "phone"] }], "motion_min": { "load": 3, "scroll": 3 } }`.
   Absent: the group is not requested ([Design audit](#design-audit)). `visitor_mode` is required. `screens`: paths or screen ids (default: every screen path). `languages`: pages of another language
   (`allow_text`: strings that stay English). `image_ledger`: a path relative to the repo root (`--repo`, default the working directory); absent: the ledger check is not requested.
+- `page_kinds` (optional, A380): `[{ "kind": "legal", "paths": ["legal/*.html"], "text_only": true, "reason": "privacy and terms" }]`, copied from the UI spec's `page_kinds`.
+  A kind id is lower case and listed once; a path glob is relative (`*` inside a segment, `**` across segments, `?` one character; no `..` segment, no leading `/`; at most 16 wildcards). A page is of
+  the one kind whose glob matches its path (two matching kinds: none; the root page's path is `/`). `report.json` carries the list as given: the text-only profile ([Design audit](#design-audit)) and a
+  standing waiver of a measured item kept per page kind read it.
 - `criteria`: per criterion the checks that prove it (optionally `screens`, `states`); `required: true` for
   each id on the PLAN `visual_proof:` line. A measured item is tagged with every criterion whose checks,
   screens and states match.
@@ -142,6 +146,9 @@ site, written to `report.seo`. It runs only when the project produces public HTM
 
 ## Design audit
 
+A364: when `agent.sh pipeline <ID>` prints `design_group=off` (the light profile: a content or docs task with no code, dependency, configuration, CI or data), the `design` block is not requested by instruction (nothing enforces it; a `design` block that is present is still validated) unless the task or the plan asks for it; the plain visual check stays. `optional` means the usual rule.
+
+
 Group `design` (A170), outside the cells: measured per page at its own three viewports, **1440 (`wide`), 768 (`tablet`) and 390 (`phone390`)**
 wide (independent of the class viewports), written to `report.design`. Before measuring, the page is scrolled once top to bottom (lazy and
 scroll-revealed content exists) and photographed at each viewport; the hashed screenshots are listed in `design.screenshots` and attached to every
@@ -167,7 +174,8 @@ static item. `measure.mjs --print-design-probe` prints the in-page probe for a t
 | `design_empty_hero` | the first viewport holds an h1, a primary action (outside `nav`) and a visual (img, svg, canvas, video, picture of at least 80 px, or a colour or image field covering 25% of the viewport) | missing parts, `== 0` | persuade, experience; 3 |
 | `design_surfaces` | one item per surface present: `::selection` themed, scrollbar themed (`scrollbar-color` or `::-webkit-scrollbar`), `caret-color` of text fields, `text-underline-offset` of underlined links, tabular numerals in numeric table cells | unthemed count, `== 0` | all; `wide` |
 | `design_ascii_turkish` (information, A172) | not a check and not in `expectedChecks`: on a `languages[]` page whose `lang` is Turkish, the visible text blocks are searched for words of `visual.ascii_turkish_words` (default list in `design-audit.mjs`, extended in `.agents/config.yaml`) minus `visual.ascii_turkish_allow`; hits go to `design.language_notes[]` `{screen, path, lang, kind: "ascii_turkish", words: [{word, count, selector}]}` and the validator prints one `info` row; it never changes the result | words, count | per `languages[]` entry; `wide` |
-| `design_untranslated` | visible text blocks of 4 or more words, mostly English function words, on a page whose language is not English, minus `allow_text`, `code`, `pre` | blocks, `== 0` | per `languages[]` entry; `wide` |
+| `design_untranslated` | visible text blocks of 4 or more words, mostly English function words, on a page whose language is not English, minus `allow_text` (white space of an entry matches any white space run), `code`, `pre` and a block inside an element marked `lang="en"`; `lang="en"` and `allow_text` exempt only text that `--task TASK.md` holds (white space squeezed, case-sensitive); without `--task` nothing is exempt; an exempting text is at least 4 non-space characters on word boundaries; this exemption is a convenience at the trust level of every other agent-reported visual fact: nothing records or re-checks which file `--task` named, and the gate does not verify it (A352) | blocks, `== 0` | per `languages[]` entry; `wide` |
+| `design_raw_markup` (A368) | visible text of a page that still holds raw Markdown: `**bold**`, `__x__`, a backtick span, a leading `# ` heading or `- ` list marker, a `[text](url)` link, an unrendered `{{ }}` placeholder (a pair must be closed around text; a lone `**` or `5 ** 2` is not markup). The probe reads the own text of visible elements outside `code`, `pre`, `kbd`, `samp`, `textarea` and `translate=no`. The item names the selector, the kind and a bounded snippet. A block is exempt only when `--task TASK.md` holds its whole text verbatim (white space squeezed, case-sensitive, 4 or more non-space characters), as for `design_untranslated` | count, `== 0` | all; `wide` |
 | `design_motion_count`, `design_reduced_motion`, `design_no_script_visible`, `design_scene` | motion-audit.mjs: animated elements while loading and scrolling (`motion_min`), content visible and no animation under `prefers-reduced-motion: reduce` (the baseline emulates `no-preference` explicitly, never the host setting; if either emulation does not take effect the item is `not_measured`, A201), text visible with script disabled, pinned or scroll-linked scenes photographed at 0, 50, 100 % (`scenes[]`, `design.scenes[]`) | per item | motion count: persuade, experience |
 | `design_ux_alt_text` | visible `img` without an `alt` attribute (empty `alt` and `role=presentation` are decorative and pass) | count, `== 0` | all; 3 |
 | `design_ux_form_labels` | visible form fields with no `label` (for or wrapping), `aria-label`, `aria-labelledby` or `title`; a placeholder is not a label | count, `== 0` | all; 3 |
@@ -176,8 +184,17 @@ static item. `measure.mjs --print-design-probe` prints the in-page probe for a t
 | `design_ux_body_font_size` | median font size of body paragraphs on a 390 px page | px, `>= 16` | all; `phone390` |
 | `design_image_ledger` | every raster image and self-hosted font has a ledger row with licence and credit (ledger.mjs) | missing, `== 0` | when `image_ledger` is set |
 
+Text-only pages (A380): a page of a kind declared `text_only` in `page_kinds` gets `design.pages[].text_only` `{kind, media, images, fonts, motion, applied}` from what was
+measured: `media` counts visual media anywhere on the page (img, svg, canvas, video, picture, iframe, object, embed, image input, or a background image, whose larger side is at least
+80 px; a raster medium with a source but no box yet; a background image of body or html; a `::before`/`::after` image of an element of 80 px or more; a page past the probe's
+6000-element cap) plus a hero visual, at all three viewports (the probe's `media` fact; shadow roots and iframe content are not seen); `images` and `fonts` are the ledger probe's raster images and self-hosted fonts (null without a
+ledger); `motion` the animated elements of the measured motion-count phases (none in a mode that does not count motion; not measured is not none). Only when media, motion and,
+with a ledger, images are 0, the page's `design_empty_hero` and `design_motion_count` items, and its `design_image_ledger` item when the ledger found no self-hosted font, are
+`not_applicable` with the fixed note `not applicable: a text-only page (page_kinds text_only) with no visual, raster image or motion measured`. A declared page that shows a visual,
+an image or motion is measured as before; the validator refuses the note wherever the report does not back it (it checks the report's own consistency; the probe is not rerun). No approval is asked or given for the profile.
+
 The `design_ux_*` rows are the measurable high-severity UX rules; `ux-rules.json` maps every UX rule to a check here (touch target, contrast, focus visibility, focus order, reduced motion and horizontal scroll reuse the core or motion checks) or to `judged`. `design_contrast` is not a separate check: the core contrast check stays. Judged: `critique[]` (COMPLEX/CRITICAL when the design group runs; see JUDGED.md) never closes
-the gate. `lint.json` beside `report.json` (lint-source.mjs): its blocking findings are FAIL reasons.
+the gate. `lint.json` beside `report.json` (lint-source.mjs): its blocking findings are FAIL reasons. `lint-source.mjs` also reads the text of template files (`.html`, `.htm`, `.vue`, `.svelte`, `.astro`) for the same raw Markdown (id `raw-markup-in-text`, A368): always blocking, a DESIGN.md rationale never lowers it, `--task TASK.md` exempts a text node it holds verbatim, and a `{{ }}` placeholder is not read in a source template. Lint the files the task changed, not the whole tree (A361): `agent.sh design-rationales <ID> --json --out reviews/visual-proof/approved-rationales.json` writes the approved-rationales file (rationales the user approved, in this task or kept earlier with `standing`) and prints `lint-paths:`; run `lint-source.mjs --root <repo> --approved-rationales <that file> --paths <lint-paths> --out <output>`. A finding in a committed page the task did not touch is not a finding of this change (the control plane's rerun at the visual `record` lints the whole tree and subtracts the base); never write the approved file by hand.
 
 Limits: the first family of an element decides the font check (a later fallback is not inspected); `::selection` and scrollbar theming are read from same-origin style
 sheets; a hero visual that is a CSS background on a small element is not counted; the vacuum check ignores `position: fixed` elements and elements taller than 1.5 viewports.
@@ -193,3 +210,8 @@ sheets; a hero visual that is a CSS background on a small element is not counted
 - Overlap is checked at the element's centre only; elements clipped by a scroll container are listed as
   element-level `not_measured`.
 - Only same-document content is measured (no iframes, no shadow roots).
+
+
+## Human checks (A368)
+
+What QA cannot evaluate is listed, not claimed: for every measured page whose language is not English (a `design.languages[]` entry, or the `lang` of the page itself) `measure.mjs` writes one `design.human_checks[]` entry `{screen, path, lang, kind: "language_naturalness", blocks, chars, text}` from the page facts (text volume of the visible prose outside code). The validator requires an entry for every language page, the report table lists each as an info row, and `agent.sh report-facts` counts them from `reviews/visual-proof/report.json`: the completion report's Facts block prints `Human checks (not evaluated by QA): N` and one line per page. They are for you: language naturalness, tone, cultural fit and brand voice of the prose. Nothing blocks on them and there is no approval kind for them; answer in your own message (accept, or name what to change).

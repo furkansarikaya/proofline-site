@@ -3,6 +3,7 @@
 // ledger, the questions, the delivery records, the metrics records, the batch state); the three recorded reasons (a question, a park, a failure)
 // go through `scrub`, an allowlist. The adapter op `statusblock` (a task adapter script, run as a child) places it. The update is best effort:
 // bounded in time, it never fails a run or a gate, an unreachable tracker is a logged note.
+import { sandboxPermission } from './codexsandbox.mjs';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { bytes } from './config.mjs';
@@ -136,6 +137,7 @@ export function statusBlockBody(ctx, id, event0, prArg) {
     const sha = keep(sv('repository', 'base_sha'), /[^0-9a-f]/g, 12);
     if (sha.length >= 7) kv('start_commit', sha);
     kv('runtime', keep(ctx.config().get('runtime.lead', 'claude'), /[^A-Za-z0-9._-]/g, 32));
+    { const sp = sandboxPermission(ctx.config()); if (sp.network || sp.localServer) kv('codex_sandbox', `${sp.network ? 'network ON' : 'network off'}, ${sp.localServer ? 'local server ON' : 'local server off'}`); }   // A372: only when widened, so a default block keeps its bytes
     const e = ctx.env;
     const sess = keep(e.CLAUDE_CODE_SESSION_ID || e.CODEX_SESSION_ID || e.CODEX_THREAD_ID || '', /[^A-Za-z0-9_-]/g, 64);
     if (sess !== '') kv('session', sess);
@@ -217,10 +219,20 @@ function run(ctx, id, event, pr, seconds) {
   const tmp = mkdtempSync(`${tmpdir()}/agent-status-block.`);
   try {
     const file = `${tmp}/block`;
-    writeFileSync(file, latin1Buf(statusBlockBody(ctx, id, event, pr)));
+    const body = statusBlockBody(ctx, id, event, pr);
+    writeFileSync(file, latin1Buf(body));
+    // C8d: the `pr-opened` event is sent by the pr step (no number yet) and again by the merge step (with it); a repeat of a step, or of the merge step with the same number, found the
+    // block already saying the same thing. The block is the same but for its times, `updated` and the run's `duration` (A382: a minute that passed between the two made the
+    // repeat a new update): that update is not sent again (and not logged twice).
+    const sig = event === 'pr-opened' ? `${ctx.sharedMain()}/.agents/local/status-block-sent/${id}.pr-opened` : '';
+    const same = body.split('\n').filter((l) => !l.startsWith('- updated: ') && !l.startsWith('- duration: ')).join('\n');
+    if (sig !== '' && (fileText(ctx, sig) ?? '') === same) return null;
     const r = runTaskAdapter(ctx, adapter, ['statusblock', id, file], { timeoutMs: seconds * 1000 });
     if (r === null) return `unknown task-integration adapter: ${adapter}`;
-    if (r.status === 0) return null;
+    if (r.status === 0) {
+      if (sig !== '') { try { mkdirSync(`${ctx.sharedMain()}/.agents/local/status-block-sent`, { recursive: true }); writeFileSync(sig, same); } catch { /* best effort */ } }
+      return null;
+    }
     // a child stopped by the time bound ends with a signal (128 + n)
     return r.status > 128 && r.stderr.length === 0 ? `timed out after ${seconds}s` : r.stderr.toString('latin1');
   } catch (e) {
@@ -249,7 +261,10 @@ export function statusBlockUpdate(ctx, id, event, pr = '') {
   try {
     const log = `${ctx.sharedMain()}/.agents/local/status-block.log`;
     mkdirSync(`${ctx.sharedMain()}/.agents/local`, { recursive: true });
-    appendFileSync(log, `${now().iso} ${id} ${event} ${msg !== '' ? msg : 'failed'}\n`);
+    // C8d: the same refusal of the same event is one line, not one per attempt
+    const tail = ((() => { try { return readFileSync(log, 'latin1'); } catch { return ''; } })().split('\n').filter((l) => l !== '').pop() ?? '').replace(/^[^ ]+ /, '');
+    const line = `${id} ${event} ${msg !== '' ? msg : 'failed'}`;
+    if (tail !== line) appendFileSync(log, `${now().iso} ${line}\n`);
   } catch { /* best effort */ }
 }
 

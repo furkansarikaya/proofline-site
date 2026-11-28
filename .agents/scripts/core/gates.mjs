@@ -12,10 +12,13 @@ import { catFile, git, objectExists, sortUnique, trackedPaths, untrackedPaths } 
 import { sha256 } from './hash.mjs';
 import { boundNames, listNames, verifySeal } from './ledger.mjs';
 import { isFile } from './paths.mjs';
-import { authorizedPath, fileLines, fileText, gateField, gatesEnforced, ledgerRows, planScope, planSectionPresent, sectionValue, textLines } from './records.mjs';
+import { authorizedPath, fileLines, fileText, gateField, gatesEnforced, ledgerRows, parseLedgerLine, planScope, planSectionPresent, sectionValue, textLines } from './records.mjs';
 import { knownControlArtifact, runDir } from './runs.mjs';
-import { findingBatchAccepted, findingKnownIssue } from './knownissues.mjs';
+import { findingBatchAccepted, findingKnownIssue, findingStandingWaived } from './knownissues.mjs';
+import { findingStandingMeasured } from './standingmeasure.mjs';
 import { pathMatches } from './scope.mjs';
+import { parseReviewBudget, reviewLoopClock, reviewMinutesUsed } from './testreviewbudget.mjs';
+import { now } from './clock.mjs';
 import { designSurfacePaths, strictTestPath, uiPathHit, ecosystemSets, pipelineClassValid, pipelineClass, pipelineDeclared, pipelineNeeds, riskGateFocuses, riskNames, riskPaths, tierEffective } from './signals.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -111,7 +114,66 @@ export function validGateFile(ctx, dir, id, rec) {
   if (art !== '' && !(isFile(`${dir}/${art}`) && gateField(ctx, rec, 'artifact_sha256') === hashOnce(ctx, `${dir}/${art}`))) return false;
   const ue = gateField(ctx, rec, 'unsupported_evidence').replace(/@[^@]*$/, '');
   if (ue !== '' && !(isFile(`${dir}/${ue}`) && gateField(ctx, rec, 'unsupported_evidence_sha256') === hashOnce(ctx, `${dir}/${ue}`))) return false;
+  if (!recordedReadSetHolds(ctx, rec)) return false;
   return true;
+}
+
+// ---- the read-set of a gate (A353) -----------------------------------------------------------------------------------------------
+
+/** The gates whose read-set is narrower than the whole task-owned patch: they judge the plan and the product code, not the tests (A200 item 5). Every other gate reads the whole patch. */
+const NARROW_READERS = ['REVIEW_PLAN', 'REVIEW_RULES', 'REVIEW_DATA', 'SECURITY'];
+
+/**
+ * True when a path of the task-owned patch is NOT in the read-set of a gate: the gate is one of NARROW_READERS, the path is test code (no manifest, lock, environment, configuration or contract file) that the plan does not claim as
+ * another kind, and, for SECURITY, its name carries no security word. The control plane decides this from the path and the frozen plan; an agent's statement of what it read plays no part (Core invariant 4).
+ * @param {Context} ctx @param {string} dir @param {string} gate @param {string} p
+ */
+function outsideReadSet(ctx, dir, gate, p) {
+  if (!NARROW_READERS.includes(gate)) return false;
+  if (!testCodePath(ctx, p)) return false;
+  const k = planPathClaim(ctx, dir, p);
+  if (k !== '' && k !== 'test') return false;
+  return !(gate === 'SECURITY' && new RegExp(SECURITY_TEST_WORDS, 'i').test(p));
+}
+
+/**
+ * `gate_read_set`: the "path|fingerprint" lines of the task-owned patch (a patch manifest) that the gate reads, sorted. This is the conservative superset: every changed path the gate is not provably blind to
+ * (outsideReadSet), with the content hash of the manifest line, so a changed byte of any of them changes the set. The frozen contract (task, evidence, plan, QA plan, policy, pipeline) is bound by every record apart.
+ * @param {Context} ctx @param {string} dir @param {string} gate @param {string[]} manifest "path|fingerprint" lines
+ */
+export function gateReadSetLines(ctx, dir, gate, manifest) {
+  return sortUnique(manifest.filter((l) => l !== '' && !outsideReadSet(ctx, dir, gate, l.includes('|') ? l.slice(0, l.indexOf('|')) : l)));
+}
+
+/** The record's own read-set file (`<name>.readset`). @param {string} rec */
+const readSetFile = (rec) => `${rec.replace(/\.yaml$/, '')}.readset`;
+
+/**
+ * The read-set a record holds is the one the control plane derives from the record's own manifest (itself bound by manifest_sha256): a record whose read-set file is missing, was edited (its hash is in the record), or lists
+ * fewer or other files than the derivation gives is not trusted (fail safe: the gate runs again). A record written before the read-set existed has none and is derived at the comparison.
+ * @param {Context} ctx @param {string} rec
+ */
+function recordedReadSetHolds(ctx, rec) {
+  const want = gateField(ctx, rec, 'readset_sha256');
+  if (want === '') return true;
+  const dir = rec.slice(0, rec.lastIndexOf('/gates/'));
+  const f = readSetFile(rec);
+  if (!isFile(f) || hashOnce(ctx, f) !== want) return false;
+  const stored = textLines(fileText(ctx, f) ?? '').filter((l) => l !== '');
+  const derived = gateReadSetLines(ctx, dir, gateField(ctx, rec, 'gate'), textLines(fileText(ctx, `${rec.replace(/\.yaml$/, '')}.manifest`) ?? '').filter((l) => l !== ''));
+  return stored.length === derived.length && stored.every((l, i) => l === derived[i]);
+}
+
+/**
+ * True when the read-set of the gate is the same in the record and in the current task-owned patch (path and content hash of each file it reads). Both sides are derived by the control plane from a manifest; a gate that
+ * claimed another set is not believed. @param {Context} ctx @param {string} dir @param {string} rec @param {string} gate
+ */
+function readSetUnchanged(ctx, dir, rec, gate) {
+  const mt = fileText(ctx, `${rec.replace(/\.yaml$/, '')}.manifest`);
+  if (mt === null) return false;
+  const before = gateReadSetLines(ctx, dir, gate, textLines(mt));
+  const after = gateReadSetLines(ctx, dir, gate, patchManifest(ctx, dir));
+  return before.length === after.length && before.every((l, i) => l === after[i]);
 }
 
 // ---- findings and waivers -------------------------------------------------------------------------------------------------------
@@ -141,6 +203,8 @@ export function findingWaived(ctx, dir, rec, finding) {
   const id = dir.slice(dir.lastIndexOf('/') + 1);
   if (findingKnownIssue(ctx, id, rec, finding) !== null) return true; // A202 item 27: a listed, untouched, already-existing finding
   if (findingBatchAccepted(ctx, id, rec, finding)) return true; // the user accepted this listed finding for the approved batch with one answer
+  if (findingStandingWaived(ctx, id, rec, finding)) return true; // A361: the user waived this pre-existing finding (same rule, file and content) once; the project carries it
+  if (findingStandingMeasured(ctx, id, rec, finding)) return true; // A380: a measured visual item the user waived with standing for this check, threshold and page or kind, no worse
   const all = listNames(`${dir}/waivers`, /^[0-9]{3}-.*\.yaml$/);
   if (all.length === 0) return false;
   const rs = hashOnce(ctx, rec);
@@ -379,12 +443,10 @@ function gateInputsUnchanged(ctx, dir, rec, gate, mode, now) {
   if (!['REVIEW_PLAN', 'REVIEW_RULES', 'REVIEW_DATA', 'SECURITY'].includes(gate)) return false;
   if (gateField(ctx, rec, 'result') !== 'pass') return false;
   const delta = manifestDelta(ctx, dir, rec);
-  if (delta === null || delta.length === 0) return false;
-  for (const p of delta) {
-    if (!testCodePath(ctx, p)) return false;
-    const k = planPathClaim(ctx, dir, p);
-    if (k !== '' && k !== 'test') return false;
-  }
+  if (delta === null) return false;
+  // A353: the gate keeps its pass when the files IT reads are byte-identical (a set the control plane derives from both manifests), not only when every changed path is a test
+  if (!readSetUnchanged(ctx, dir, rec, gate)) return false;
+  if (delta.length === 0) return mode === 'patch';   // the patch is byte-identical: nothing changed that a diff could show (the whole-tree modes still need a changed path to explain a different tree)
   const recFp = gateField(ctx, rec, 'fingerprint');
   let cur = now;
   if (mode === 'reuse') {
@@ -599,8 +661,42 @@ function gateCarryoverFree(ctx, dir, rec) {
   return rows > 0;
 }
 
-/** `max_fix_rounds` @param {Context} ctx */
-export function maxFixRounds(ctx) { const v = ctx.config().get('review.max_fix_rounds', '2'); return /^[0-9]+$/.test(v) ? Number(v) : 2; }
+/**
+ * B4 (A353): the failing records a terminal `reopen` voided (their status is `stale` so that every gate can run again) which still describe the CURRENT content: the latest record of a required gate and focus is a valid, unwaived
+ * FAIL written before the last reopen, for the very fingerprint now. They are the recorded findings a reopened run opens its fix round from, without a gate being dispatched only to say the content is unchanged.
+ * A finding of another content is not listed (fail safe: that gate runs again). @param {Context} ctx @param {string} dir @param {string} id @returns {string[]}
+ */
+export function reopenedFindings(ctx, dir, id) {
+  const term = lastReopenSeq(ctx, dir, 'terminal');
+  if (!(term > 0)) return [];
+  const fp = gateFingerprint(ctx);
+  /** @type {string[]} */ const out = [];
+  for (const g of requiredGates(ctx, dir)) {
+    for (const fc of ['-', ...riskGateFocuses(ctx, dir, g)]) {
+      const f = gateLatestFile(ctx, dir, g, fc);
+      if (f === '' || gateField(ctx, f, 'result') !== 'fail' || !(Number(gateField(ctx, f, 'seq')) <= term)) continue;
+      if (!validGateFile(ctx, dir, id, f) || gateField(ctx, f, 'fingerprint') !== fp || failFullyWaived(ctx, dir, f)) continue;
+      out.push(f);
+    }
+  }
+  return out;
+}
+
+/**
+ * `max_fix_rounds`: `pipelines.<CLASS>.max_fix_rounds` of the run's class when it has one (A364, issue 338 C4: bounded, 1 to 10) but never above a `review.max_fix_rounds` the project set below the default 2; else `review.max_fix_rounds` (default 2).
+ * @param {Context} ctx @param {string} [dir] the run folder (no folder: the global key)
+ */
+export function maxFixRounds(ctx, dir) {
+  const g = ctx.config().get('review.max_fix_rounds', '');
+  let v = /^[0-9]+$/.test(g) ? g : '2';
+  if (dir !== undefined) {
+    const cls = pipelineClass(ctx, dir);
+    const c = pipelineClassValid(cls) ? ctx.config().get(`pipelines.${cls}.max_fix_rounds`, '') : '';
+    // the class default replaces the global value, except a global value LOWER than the built-in default 2: a stricter project setting wins (A364)
+    if (/^[0-9]+$/.test(c) && Number(c) >= 1 && Number(c) <= 10) v = /^[0-9]+$/.test(g) && Number(g) < 2 && Number(g) < Number(c) ? g : c;
+  }
+  return Number(v);
+}
 
 /** The sequence number of the last ledger row of an event, or 0. @param {Context} ctx @param {string} dir @param {string | RegExp} event */
 function lastRowSeq(ctx, dir, event) { const r = ledgerRows(ctx, dir, event); return r.length === 0 ? 0 : r[r.length - 1].seq; }
@@ -653,6 +749,24 @@ function verifierRetry(ctx, dir, rec) {
   return false;
 }
 
+/**
+ * The `handoff:IMPLEMENTED` rows of the run since its last reopen that were a `--re-review` (A353): each one is a fix round (the same tree sent to review again), so a loop of re-reviews meets `max_fix_rounds`.
+ * The sealed ledger holds them; a reviewer's new FAIL record name or the same tree fingerprint cannot reset the count. @param {Context} ctx @param {string} dir
+ */
+export function reReviewRows(ctx, dir) {
+  const since = lastRowSeq(ctx, dir, 'REOPEN');
+  return ledgerRows(ctx, dir, 'handoff:IMPLEMENTED').filter((r) => r.seq > since && r.detail.startsWith('re-review '));
+}
+
+/**
+ * C8c (issue 338, R2-16, R3-13): the fix rounds a run really took, read from its ledger alone: one per `handoff:IMPLEMENTING` row whose detail is `fix_round=N` (the lead reopened implementation after a
+ * finding). No gate file, no reopen cut-off and no clamp to the budget takes part, so a reopen that starts a new budget does not make the number start again; the Facts block of the completion report states this.
+ * @param {Context} ctx @param {string} dir
+ */
+export function fixRoundsLedger(ctx, dir) {
+  return ledgerRows(ctx, dir, 'handoff:IMPLEMENTING').filter((r) => r.detail.startsWith('fix_round=')).length;
+}
+
 /** `fix_rounds_used ID`: one round per distinct content that collected an unwaived blocking FAIL under the current contract since the last reopen (a verifier's own retry on the same content excepted, A326), plus one per evidence-only repair (A325). @param {Context} ctx @param {string} dir */
 export function fixRoundsUsed(ctx, dir) {
   const reopen = lastReopenSeq(ctx, dir, 'any');
@@ -667,7 +781,78 @@ export function fixRoundsUsed(ctx, dir) {
     if (verifierRetry(ctx, dir, f)) continue;
     set.add(gateField(ctx, f, 'fingerprint'));
   }
-  return set.size + evidenceRepairRows(ctx, dir).length;
+  return set.size + evidenceRepairRows(ctx, dir).length + reReviewRows(ctx, dir).length;
+}
+
+/**
+ * The most REVIEW_TESTS rounds before the loop stops (A359, issue 338 C1): the plan's `## Test review budget` `rounds:`, else `test_trust.review_rounds`. The plan is the user's
+ * approved text, so the cap is set before the loop starts and nobody types one at hour 6. @param {Context} ctx @param {string} dir
+ */
+export function testReviewCap(ctx, dir) {
+  const r = parseReviewBudget(fileText(ctx, `${dir}/PLAN.md`) ?? '').rounds;
+  if (r !== null) return r;
+  return testReviewConfigCaps(ctx)[0];
+}
+
+/** The config defaults of the test review caps: [rounds, minutes]. @param {Context} ctx @returns {[number, number]} */
+export function testReviewConfigCaps(ctx) {
+  const n = (/** @type {string} */ k, /** @type {number} */ d) => { const v = ctx.config().get(k, String(d)); return /^[0-9]+$/.test(v) && Number(v) >= 1 ? Number(v) : d; };
+  return [n('test_trust.review_rounds', 4), n('test_trust.review_minutes', 120)];
+}
+
+/**
+ * The caps of the plan's `## Test review budget` that exceed the config defaults, as text ('' when none does) (A359, Core invariant 3): a plan author must not raise the loop's bound on its
+ * own, so such a plan freezes only with the user's `scope` approval for that PLAN.md. A lower value needs none. @param {Context} ctx @param {string} plan
+ */
+export function reviewBudgetAboveDefaults(ctx, plan) {
+  const b = parseReviewBudget(plan); const [r, m] = testReviewConfigCaps(ctx);
+  const out = [];
+  if (b.rounds !== null && b.rounds > r) out.push(`rounds ${b.rounds} (default ${r})`);
+  if (b.minutes !== null && b.minutes > m) out.push(`minutes ${b.minutes} (default ${m})`);
+  return out.join(', ');
+}
+
+/** The REVIEW_TESTS rounds since the last reopen: one per REVIEW_TESTS record (each costs a reviewer dispatch, also on an unchanged tree). @param {Context} ctx @param {string} dir */
+export function testReviewRounds(ctx, dir) {
+  const reopen = lastReopenSeq(ctx, dir, 'any');
+  let used = 0;
+  for (const n of gateNames(ctx, dir)) {
+    if (!n.endsWith('-REVIEW_TESTS.yaml')) continue;
+    if (Number(gateField(ctx, gf(ctx, dir, n), 'seq')) > reopen) used++;
+  }
+  return used;
+}
+
+/**
+ * The most minutes of the test review loop (A359, A379): the plan's `## Test review budget` `minutes:`, else `test_trust.review_minutes`, else 120. A missing or invalid value is the
+ * default, never "no cap". @param {Context} ctx @param {string} dir
+ */
+export function testReviewMinutesCap(ctx, dir) {
+  const m = parseReviewBudget(fileText(ctx, `${dir}/PLAN.md`) ?? '').minutes;
+  if (m !== null) return m;
+  return testReviewConfigCaps(ctx)[1];
+}
+
+/** The clock of the test review loop from the sealed ledger (A379, `reviewLoopClock`). @param {Context} ctx @param {string} dir @param {number} nowEpoch */
+export function testReviewClock(ctx, dir, nowEpoch) {
+  /** @type {import('./testreviewbudget.mjs').ClockRow[]} */ const rows = [];
+  for (const l of fileLines(ctx, `${dir}/LEDGER.log`)) { const r = parseLedgerLine(l); if (r !== null) rows.push(r); }
+  return reviewLoopClock(rows, nowEpoch);
+}
+
+/**
+ * Which cap closes the test review loop now: 'rounds', 'minutes' or '' (A359, A379). Only while REVIEW_TESTS is required and fails: the gate does NOT pass (a cap never turns a FAIL
+ * into a PASS; Core invariants 1 and 6) and a passing gate is never failed by it. What happens next is the user's decision: a larger cap (a plan amendment), a written waiver of the
+ * specific residual survivors (never SECURITY or SECRETS), or stopping the run. The round cap is checked first (its question and its ledger key stay as A359 wrote them). The minutes are the control plane's clock since the loop's first
+ * recorded test review dispatch; NOW is an argument only so that a test in this process can pass its own clock (the commands pass the real one).
+ * @param {Context} ctx @param {string} dir @param {string} id @param {number} [nowEpoch] @returns {'' | 'rounds' | 'minutes'}
+ */
+export function testReviewCapReason(ctx, dir, id, nowEpoch = now().epoch) {
+  if (!requiredGates(ctx, dir).includes('REVIEW_TESTS')) return '';
+  if (gateStatus(ctx, dir, id, 'REVIEW_TESTS') !== 'fail') return '';
+  if (testReviewRounds(ctx, dir) >= testReviewCap(ctx, dir)) return 'rounds';
+  if (reviewMinutesUsed(testReviewClock(ctx, dir, nowEpoch), testReviewMinutesCap(ctx, dir))) return 'minutes';
+  return '';
 }
 
 // ---- reports the pipeline shows -------------------------------------------------------------------------------------------------

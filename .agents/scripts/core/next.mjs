@@ -2,9 +2,10 @@
 // `next`: the deterministic next step of a run (agent.sh 6878-7062). The state machine reads the records once (RUN.yaml, the gate records,
 // the ledger, the plan), asks the shared library for the gate states and prints the `task=`, `state=`, `handoff=`, `next=`, `reason=`,
 // `note=`, `missing_step=`, `finding=` and `fix_path=` lines the lead and the hooks parse. It removes stale dispatch markers like the shell.
+import { advisoryDue } from './advisory.mjs';
 import { buildRecord } from './buildrecord.mjs';
 import { asciiLower } from './shellglob.mjs';
-import { lstatSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
 import { batchApproval } from './approvals.mjs';
 import { ciProgress } from './deliver.mjs';
 import { knowledgeDrift } from './commands/runcmds.mjs';
@@ -12,12 +13,13 @@ import { workerEvidenceHowTo, workerEvidenceMissing } from './commands/verify.mj
 import { approvalWaitO } from './approve.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import {
-  findingWaived, fixRoundsUsed, gateBlockingRows, gateDeps, gateFocus, gateFocusStatus, gateLatestFile, gateNames, gateOwner, gateSatisfied, gateStatus, gatesDirOf, maxFixRounds,
+  findingWaived, fixRoundsUsed, gateBlockingRows, gateDeps, gateFocus, gateFocusStatus, gateLatestFile, gateNames, gateOwner, gateSatisfied, gateStatus, gatesDirOf, maxFixRounds, reopenedFindings,
   requiredGates, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract,
 } from './gates.mjs';
 import { budgetNote, inflightDispatch, inflightParts, removeMarkers, staleMarkers } from './dispatch.mjs';
 import { boundNames, listNames } from './ledger.mjs';
 import { isFile } from './paths.mjs';
+import { afterFrontMatter } from './taskfile.mjs';
 import { assumptionBlocked, assumptionShapeErrors, planMigrationShape, taskDefectError, taskDefectFixes } from './plancheck.mjs';
 import * as proc from './proc.mjs';
 import { fileLines, fileText, gateField, gatesEnforced, ledgerRows, planDestructive, planScope, planSectionPresent, sectionKeyPresent, sectionValue, textLines, WS } from './records.mjs';
@@ -126,6 +128,8 @@ export function latestFindingFile(ctx, dir) {
     const f = `${gatesDirOf(dir)}/${n}`;
     if (!gateBoundToContract(ctx, dir, f)) continue;
     const r = gateField(ctx, f, 'result');
+    // B4 (A353): a terminal reopen (reopened_from) is not itself a finding: the fix round of a reopened run follows the findings recorded before it
+    if (r === 'reopen' && gateField(ctx, f, 'reopened_from') !== '') continue;
     if (r === 'reopen' || r === 'fail') hit = f;
   }
   return hit;
@@ -196,7 +200,22 @@ export function gateReportIds(ctx, dir, g, focus) {
 /** `friction_count ID KIND`: the friction notes of one kind in the ledger ('' when there is no ledger, like `grep -c` on a missing file). @param {Context} ctx @param {string} dir @param {string} kind */
 export function frictionCount(ctx, dir, kind) {
   if (!exists(`${dir}/LEDGER.log`)) return '';
-  return String(ledgerRows(ctx, dir, 'friction-note').filter((r) => r.detail === kind).length);
+  const noted = ledgerRows(ctx, dir, 'friction-note').filter((r) => r.detail === kind).length;
+  // C8e: the workarounds the control plane saw count as proofline_bug next to the notes the lead wrote
+  return String(noted + (kind === 'proofline_bug' ? observedWorkarounds(ctx, dir).total : 0));
+}
+
+/**
+ * C8e (issue 338, R2-27): the workarounds the control plane sees itself, from the ledger of the run: a stray the lead
+ * discarded (`discard-untracked`), a mutation budget raised by hand (`raise-budget`) and a worktree removed with `--force` (`forced-removal`). A typed answer (`answered_by=lead`) is not counted: the ledger row of a lead's answer to an assumption is the same, and the report names those "by an assumption". A friction note is what the lead chose to write
+ * (and the retros found none); these rows are written by the commands themselves, so a run that needed them cannot show `proofline_bug 0`. Hand edits and SendMessage patches are not seen here.
+ * @param {Context} ctx @param {string} dir @returns {{ discards: number, budgetRaises: number, forcedRemovals: number, total: number }}
+ */
+export function observedWorkarounds(ctx, dir) {
+  const discards = ledgerRows(ctx, dir, 'discard-untracked').length;
+  const budgetRaises = ledgerRows(ctx, dir, 'raise-budget').length;
+  const forcedRemovals = ledgerRows(ctx, dir, 'forced-removal').length;
+  return { discards, budgetRaises, forcedRemovals, total: discards + budgetRaises + forcedRemovals };
 }
 
 /** `friction_reminder ID` @param {Context} ctx @param {string} id @param {string} dir */
@@ -239,6 +258,18 @@ export function batchMember(ctx, id) {
 function batchContinueNote(ctx, id) {
   if (!batchMember(ctx, id)) return '';
   return `note=BATCH (A200): ${id} belongs to the approved batch. Do NOT stop at this state and do NOT hand the user a "Next step"; write ONE status line ("${id}: <state>, <what runs now>, next: <task>") and go on: finish the knowledge step (never ask where a note goes: agent.sh knowledge-done ${id} with no page records the safe default and a suggestion to the user, A291), the report and DONE, then agent.sh batch-next (its NEXT: deliver covers the delivery with batch-cover, never a question). During a wait of a minute or more (a CI run, a dispatch) write one status line, then wait.\n`;
+}
+
+/** The first open question of a run as `<N>: <its first line>` (backticks dropped, 120 bytes at most), or ''. @param {Context} ctx @param {string} d */
+function openQuestionGist(ctx, d) {
+  /** @type {string[]} */ let names = [];
+  try { names = readdirSync(`${d}/questions`, { encoding: 'latin1' }).filter((n) => /^[0-9]{3}\.md$/.test(n)).sort(); } catch { return ''; }
+  for (const n of names) {
+    if (existsSync(`${d}/questions/${n.slice(0, -3)}.answer.md`)) continue;
+    const first = (afterFrontMatter(fileText(ctx, `${d}/questions/${n}`) ?? '').find((l) => l.trim() !== '') ?? '').replace(/`/g, '').trim().slice(0, 120);
+    return `${n.slice(0, 3)}: ${first}`;
+  }
+  return '';
 }
 
 /** `build_record_unmakeable`: the reason, or '' when a build record can be made. @param {Context} ctx */
@@ -297,6 +328,7 @@ function nextStepLines(ctx, id, emit) {
   const r = (/** @type {string} */ m) => emit(`reason=${m}\n`);
   if (st === 'FAILED' || st === 'BLOCKED') { o(`report the evidence, then: agent.sh cleanup ${id}`); r(`run is terminal (${st})`); return; }
   if (sectionValue(ctx, d, 'execution', 'awaiting_input') === 'true') {
+    emit(`waiting for the user: ${id}: ${openQuestionGist(ctx, d) || 'a question is open'}${batchMember(ctx, id) ? ' (the other tasks of the batch go on first: agent.sh batch-next)' : ''}\n`);
     o(`agent.sh questions ${id}`); o(`relay verbatim and ask the user to answer in their next message (the prompt hook records it when it matches an accepted form; a typed agent.sh answer ${id} <N> is recorded as yours)`); r("a question is pending (a specialist's NEEDS_INPUT or the lead's ask)"); return;
   }
   const stale = staleMarkers(ctx, d);
@@ -446,7 +478,11 @@ function implemented(ctx, id, d, emit, o, r) {
     if (s === 'fail') fail += ` ${g}`; else todo += ` ${g}:${s}`;
   }
   if (fail !== '') { failing(ctx, id, d, fail, emit, o, r); return; }
-  if (todo !== '') { gatesTodo(ctx, id, d, todo, fp, emit, o, r); return; }
+  if (todo !== '') {
+    const rf = reopenedFindings(ctx, d, id);
+    if (rf.length > 0) emit(`note=reopened run (A353): the findings recorded before the reopen still describe this content (${rf.map((f) => f.slice(f.lastIndexOf('/') + 1)).join(' ')}); agent.sh handoff ${id} IMPLEMENTING opens the fix round from them without dispatching those gates again\n`);
+    gatesTodo(ctx, id, d, todo, fp, emit, o, r); return;
+  }
   emit(unsupportedNext(ctx, id, d)); emit(notRerunNext(ctx, id, d)); emit(frictionReminder(ctx, id, d));
   o(`agent.sh handoff ${id} CODE_DONE`); r('every required gate passes');
 }
@@ -492,7 +528,7 @@ function failing(ctx, id, d, fail, emit, o, r) {
     if (cov !== 0) o('a row that says an AC maps to no scope path, or that command proof requires tdd_exemption, is fixed in PLAN.md front matter: add the AC to `criteria:` of the scope entries that implement it, and plan a command that proves it (not only a ## Verification commands line)');
     o(`the new plan hash voids the worker evidence and every gate: dispatch.sh ${id} implementer re-records RED and GREEN against it (a real failing test and a real change; a path with a tdd_exemption needs none), then agent.sh handoff ${id} IMPLEMENTED, then every gate again, VERIFY included`);
     o(`a commands-only amendment on a non-exempt path has no honest RED: complete Verification commands before freeze; if the verifier only failed to cite a planned or configured command, re-dispatch it instead (dispatch.sh ${id} verifier)`);
-  } else if (used <= maxFixRounds(ctx)) {
+  } else if (used <= maxFixRounds(ctx, d)) {
     o(`agent.sh handoff ${id} IMPLEMENTING (fix round ${used}; findings of:${fail})`); o(`dispatch.sh ${id} implementer (with the findings)`); emit(fixPathsLines(ctx, id, d));
   } else o(`agent.sh terminate ${id} FAILED (reason and evidence on stdin)`);
   if (ac !== 0) o('re-dispatch the verifier citing only a configured or planned command with a recorded exit status and one stable output line (A107 rows); a command missing from Verification commands needs the amendment route');
@@ -526,7 +562,11 @@ function gatesTodo(ctx, id, d, todo, fp, emit, o, r) {
     for (const fc of ['-', ...riskGateFocuses(ctx, d, g)]) {
       if (gateSatisfied(gateFocusStatus(ctx, d, id, g, fc, 'reuse', fp))) continue;
       if (fc === '-') o(g.startsWith('REVIEW_') ? `dispatch.sh ${id} reviewer --focus ${gateFocus(g)}` : `dispatch.sh ${id} ${gateOwner(g)}`);
-      else o(`dispatch.sh ${id} ${gateOwner(g)} --focus ${fc}`);
+      else {
+        // A373: with security.advisory_check on, the control plane asks the advisory service once (the role is network-blocked and reads the record)
+        if (g === 'SECURITY' && fc === 'dependencies' && advisoryDue(ctx, id)) o(`agent.sh advisory-check ${id}   (A373: the one counted advisory request of the dependencies focus; the security reviewer reads ADVISORY_CHECK.json)`);
+        o(`dispatch.sh ${id} ${gateOwner(g)} --focus ${fc}`);
+      }
     }
   }
   r(`gates not passing:${todo}`);

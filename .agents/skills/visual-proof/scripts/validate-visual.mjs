@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { dirname, join, resolve, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DESIGN_CHECKS, DESIGN_STATIC_CHECKS, DESIGN_MODES, DESIGN_VIEWPORTS, DESIGN_STATUSES, DESIGN_NOT_APPLICABLE_NOTE, DESIGN_NA_NOTES, ENGLISH_PAGE_NOTE,
-  CRITIQUE_IDS, CRITIQUE_STATUSES, LIVE_THING_MODES, UX_REVIEW_STATUSES, CHART_TYPE_ID, NOTHING_TO_MEASURE, designApplies, designHolds, designThresholdError, expectedChecks } from "./design-audit.mjs";
+  CRITIQUE_IDS, CRITIQUE_STATUSES, LIVE_THING_MODES, UX_REVIEW_STATUSES, CHART_TYPE_ID, NOTHING_TO_MEASURE, TEXT_ONLY_CHECKS, TEXT_ONLY_NOTE, designApplies, designHolds, designThresholdError, checkPageKinds, expectedChecks, pageKindOf } from "./design-audit.mjs";
 import { validateLint } from "./lint-source.mjs";
 
 export const SCHEMA = "visual-proof/1";
@@ -141,10 +141,29 @@ export function requiredCells(report) {
 
 const measured0 = (r) => (Array.isArray(r?.measured) ? r.measured : []);
 
+// U7 (A380): null when a text-only not_applicable item is backed by the report, else the reason. The page's kind (the report's page_kinds, the
+// measure config's copy of the UI spec) must be declared text_only, and the page entry's `text_only` evidence must show no visual, no raster image
+// (with a ledger configured: its probe found none) and no motion, and list the check as applied (the ledger also needs no self-hosted font).
+export function textOnlyError(m, page, kinds, design) {
+  if (!TEXT_ONLY_CHECKS.includes(m.check)) return `the text-only note is only for ${TEXT_ONLY_CHECKS.join(", ")}`;
+  if (!isObj(page) || page.status !== "measured" || !page.static) return "the text-only note needs a measured static page";
+  const pk = pageKindOf(kinds, page.path);
+  if (!pk || !pk.text_only) return `page ${page.path} is not of a page kind declared text_only in page_kinds, so ${m.check} is asked`;
+  const t = page.text_only;
+  if (!isObj(t) || t.kind !== pk.kind || !Array.isArray(t.applied) || !t.applied.includes(m.check)) return `page ${page.path}: its text_only evidence does not apply ${m.check}`;
+  const ledger = str(design?.image_ledger);
+  if (t.media !== 0 || t.motion !== 0 || (ledger && t.images !== 0)) return `page ${page.path} shows a visual, an image or motion (media ${t.media}, images ${t.images}, motion ${t.motion}): it is not text-only and ${m.check} is asked`;
+  if (m.check === "design_image_ledger" && !(ledger && t.fonts === 0)) return `page ${page.path}: the image ledger is asked (a self-hosted font or no ledger probe)`;
+  const moving = (Array.isArray(design?.items) ? design.items : []).filter((x) => isObj(x) && x.check === "design_motion_count" && (x.screen === page.screen || x.screen === page.path) && typeof x.value === "number" && x.value > 0);
+  if (moving.length) return `page ${page.path} has a motion count item with ${moving[0].value} animated element(s): it is not text-only`;
+  return null;
+}
+
 export function validateReport(report, opt = {}) {
   const errors = [];
   const err = (m) => errors.push(m);
   if (!isObj(report)) return { valid: false, errors: ["report must be a JSON object"] };
+  if (report.page_kinds !== undefined) for (const e of checkPageKinds(report.page_kinds)) err(e);
   const root = opt.root ?? ".";
   const hashes = new Map();
   const checkFile = (where, ev) => {
@@ -483,7 +502,10 @@ export function validateReport(report, opt = {}) {
         else {
           const byMode = !designApplies(m.check, design.mode) && DESIGN_NA_NOTES[m.check] !== undefined && m.note === DESIGN_NA_NOTES[m.check];
           const english = m.check === "design_untranslated" && m.note === ENGLISH_PAGE_NOTE;
-          if (own || m.check === "design_motion_count") { if (!(byMode || english)) err(`${w}: not_applicable ${m.check} is only for ${m.check === "design_untranslated" ? "an English page" : "a mode that does not require it"}, with the fixed note`); }
+          // U7 (A380): the text-only note only on a page whose kind is declared text_only and whose recorded facts show no visual, image or motion
+          const textOnly = m.note === TEXT_ONLY_NOTE;
+          if (textOnly) { const te = textOnlyError(m, pageOf(m.screen), report.page_kinds, design); if (te) err(`${w}: ${te}`); }
+          else if (own || m.check === "design_motion_count") { if (!(byMode || english)) err(`${w}: not_applicable ${m.check} is only for ${m.check === "design_untranslated" ? "an English page" : "a mode that does not require it"}, with the fixed note`); }
           else if (!str(m.note)) err(`${w}: not_applicable needs a note`);
         }
         if (m.screenshot !== undefined) checkFile(`${w}.screenshot`, m.screenshot);
@@ -519,6 +541,14 @@ export function validateReport(report, opt = {}) {
       for (const [i, im] of images.entries()) if (!isObj(im) || !str(im.src) || typeof im.in_ledger !== "boolean") err(`design.images[${i}]: needs src and in_ledger true|false`);
       // A172: optional information about a language page (ASCII-ized Turkish); it never changes the result
       for (const [i, n] of arr("language_notes").entries()) if (!isObj(n) || !str(n.path) || n.kind !== "ascii_turkish" || !Array.isArray(n.words) || !n.words.length || !n.words.every((x) => isObj(x) && str(x.word) && Number.isInteger(x.count) && x.count > 0)) err(`design.language_notes[${i}]: needs path, kind ascii_turkish and words [{word, count}]`);
+      // U7 (A368): the checks QA cannot evaluate (language naturalness, tone, brand voice of a page that is not English), made by measure.mjs from the page facts, one per page; the user confirms them
+      const hcs = arr("human_checks"), hcPaths = new Set();
+      for (const [i, h] of hcs.entries()) {
+        const p = isObj(h) ? pageOf(h.screen) : undefined;
+        if (!isObj(h) || h.kind !== "language_naturalness" || !p || p.status !== "measured" || !str(h.lang) || /^en(-|$)/i.test(h.lang) || !Number.isInteger(h.blocks) || !Number.isInteger(h.chars) || !str(h.text) || hcPaths.has(h.screen)) err(`design.human_checks[${i}]: needs a measured page, kind language_naturalness, a lang that is not English, integer blocks and chars, and text, once per page`);
+        else hcPaths.add(h.screen);
+      }
+      for (const p of pg.values()) if (p.status === "measured" && str(p.language) && !/^en(-|$)/i.test(p.language) && !hcPaths.has(p.screen)) err(`design page ${p.screen}: a ${p.language} page needs its human_checks entry (language naturalness QA cannot judge)`);
     }
   }
   const critique = report.critique;
@@ -664,6 +694,7 @@ function rowsOf(report, fails, judged, seoItems = [], designItems = [], lintBloc
   }
   // A172: Turkish typed without its letters on a Turkish page is information only; the words are config (visual.ascii_turkish_words / _allow)
   for (const n of Array.isArray(report.design?.language_notes) ? report.design.language_notes : []) if (isObj(n) && n.kind === "ascii_turkish" && Array.isArray(n.words)) rows.push(["info", `${n.path}:${n.words[0]?.selector || "body"}`, `design language ${n.lang}: possible Turkish text without its letters on ${n.path}: ${n.words.slice(0, 6).map((x) => `${x.word} x${x.count}`).join(", ")}; if intended, list the word under visual.ascii_turkish_allow`, "measured; design language_notes"]);
+  for (const h of Array.isArray(report.design?.human_checks) ? report.design.human_checks : []) if (isObj(h) && h.kind === "language_naturalness") rows.push(["info", `${h.path}:body`, `human check (not evaluated by QA): ${h.text}`, "human_check"]);
   for (const c of Array.isArray(report.critique) ? report.critique : []) if (c?.status === "concern") rows.push(["info", `critique:${c.id}`, `critique ${c.id}: ${c.reason}`, `judged; ${c.screenshot?.path}`]);
   for (const c of Array.isArray(report.ux_review) ? report.ux_review : []) if (c?.status === "concern") rows.push(["info", `ux_review:${c.rule}`, `ux rule ${c.rule}: ${c.reason}`, `judged; ${c.screenshot?.path}`]);
   for (const f of lintBlocking) rows.push(["blocking", `${f.file}:${f.line}`, `lint ${f.id}: ${f.excerpt ?? f.reason ?? "registry pattern without a written justification"}`, "measured; lint.json"]);

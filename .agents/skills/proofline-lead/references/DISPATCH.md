@@ -42,7 +42,8 @@ one runtime. Specialists never dispatch anyone (no swarm, no recursion).
   `n=0; while kill -0 N 2>/dev/null && [ "$n" -lt 110 ]; do sleep 5; n=$((n+1)); done; kill -0 N 2>/dev/null && echo "still running"`
   (`N` is the pid from `next` or from `dispatch/*.running`). When it prints `still running`, run the same wait call again, as
   many times as it takes; a foreground `sleep` chain is refused by the Bash tool, the loop is the sanctioned wait. Do not read the
-  log or start other work meanwhile (next bullet). Only when the process is gone, read the exit code and the
+  log or start other work meanwhile (next bullet), and call no `next`, `status` or file read between two waits: every call is paid again
+  on each later turn (A365; the wait call prints one word, [LIFECYCLE.md](LIFECYCLE.md#context-rules-a365)). Only when the process is gone, read the exit code and the
   `dispatch/<NNN>-<role>-<runtime>.md` result and go on. The same holds for every dispatch of a batch step.
 - `D` is synchronous and can take minutes: its `dispatch/<NNN>-<role>-<runtime>.md` and `.log` stay empty until it
   returns, and a `.running` marker sits beside them meanwhile. Never read those files, or start the same step
@@ -91,6 +92,7 @@ Rules:
 - Never override the template's WRITE line or invent another evidence place: the implementer's RED and GREEN evidence goes through `agent.sh worker-evidence` only (not scratch/, not a tdd.json), and `submit` DONE is refused without it (A332).
 - An assignment is English throughout and carries no user language: a specialist writes every file, report and
   question in English (A33); only the lead talks to the user, in the user's language.
+- **Explorer objective: sibling tests (A362, issue 338 C6).** When the planned change alters an output (text, column, format, value, default, error message), one explorer's OBJECTIVE also asks for the existing tests that assert the OPPOSITE or pin the old output: a grep of `tests/` for the strings and names the change removes or changes, each hit as a claim `path:line`. The lead lists those files under `## Sibling tests` in PLAN.md (a bullet each, or `none`); the freeze scopes them without counting them as code paths, so the implementer is allowed to change them and the scope limit is not spent on them. No full test run on a stub is possible before the plan exists: the grep is the method.
 - Defaults per role (from the role sources):
 
 | Role | OBJECTIVE / WRITE / STOP default |

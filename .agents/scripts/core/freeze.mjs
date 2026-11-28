@@ -5,12 +5,14 @@
 // approvals, so nothing is consumed before the last check has passed.
 import { existsSync, lstatSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { fail } from './errors.mjs';
-import { findApproval, latestRequest } from './approvals.mjs';
+import { approvedBatchTask, findApproval, latestRequest } from './approvals.mjs';
+import { lintWarning } from './commandsprop.mjs';
 import { batchAnswerRow } from './knownissues.mjs';
-import { approvalBound, consumeApproval, mutationBudget, planTestAcs, requestApproval, requireOpenRun, runLanguage } from './approve.mjs';
+import { approvalBound, consumeApproval, mutantNeedFor, mutationBudget, planTestAcs, requestApproval, requireOpenRun, runLanguage } from './approve.mjs';
+import { applyApprovedBudget } from './gatecmd.mjs';
 import { dbGuardCheck } from './dbguard.mjs';
 import { hashFile } from './fingerprint.mjs';
-import { fixRoundsUsed, maxFixRounds } from './gates.mjs';
+import { fixRoundsUsed, maxFixRounds, reviewBudgetAboveDefaults } from './gates.mjs';
 import { sha256 } from './hash.mjs';
 import { verifySeal } from './ledger.mjs';
 import { enforceTaskBranch, localTaskSource, localTaskSourceRun, setRunValue, taskSourceContractHash, verifyTaskSourceStatus } from './lifecycle.mjs';
@@ -18,11 +20,11 @@ import { languageFailText, languageScanFiles } from './language.mjs';
 import { led, quietly } from './lifeutil.mjs';
 import { freezeHashPresent } from './next.mjs';
 import { isFile } from './paths.mjs';
-import { PathKinds, scopeKindRows } from './pathkind.mjs';
+import { PathKinds, planKindClaims, scopeKindRows } from './pathkind.mjs';
 import { planMigrationShape } from './plancheck.mjs';
 import * as proc from './proc.mjs';
 import { askQuestion, verifyAssumptions } from './questions.mjs';
-import { fileLines, fileText, gateField, ledgerRows, gatesEnforced, ledgerLines, planDestructive, planScope, planSectionPresent, scopePaths, sectionKeyPresent, sectionValue, textLines } from './records.mjs';
+import { fileLines, fileText, gateField, ledgerRows, gatesEnforced, ledgerLines, planDestructive, planScope, planSectionPresent, scopePaths, siblingTestPaths, sectionKeyPresent, sectionValue, textLines } from './records.mjs';
 import { requireRun, runDir } from './runs.mjs';
 import { planEntries, pipelineClass, pipelineClassValid, pipelineDeclared, pipelineNeeds, pipelineValue, riskConfigHash, runAutonomy, validationCandidates, planValidationMissing, RISK_PLAN_FLAGS } from './signals.mjs';
 import { asciiLower } from './shellglob.mjs';
@@ -247,7 +249,12 @@ export function pipelineCheck(ctx, id) {
   if (maxText === '' && cls !== '') maxText = '15';
   if (maxText !== '') {
     const pk = new PathKinds(ctx);
-    const n = scopePaths(planScope(ctx, dir).rows).filter((p) => pk.pathKind(p) === 'code').length;
+    // A362: a sibling test (row criteria SIBLING) is a scope path but is not counted against the code-path limit
+    const badSib = siblingTestPaths(fileText(ctx, `${dir}/PLAN.md`)).filter((p) => !pk.siblingOk(p));
+    if (badSib.length > 0) fail(`PLAN.md '## Sibling tests' lists a path that is not a test or fixture file: ${badSib.join(' ')}. Sibling tests are existing tests and test data only (they are scoped but not counted against max_scope_paths); move product code to the normal scope list`);
+    // A364: a test or fixture path is not counted either, unless the plan claims another kind for it (a stricter claim is honoured, as everywhere: the path counts as code)
+    const claims = new Map(planKindClaims(fileText(ctx, `${dir}/PLAN.md`) ?? '').map((l) => [l.slice(0, l.lastIndexOf('|')), l.slice(l.lastIndexOf('|') + 1)]));
+    const n = scopePaths(planScope(ctx, dir).rows.filter(([p, c]) => c !== 'SIBLING' || !pk.siblingOk(p))).filter((p) => pk.pathKind(p) === 'code' && !(pk.testOrFixture(p) && ['', 'test'].includes(claims.get(p) ?? ''))).length;
     const max = Number(maxText);
     if (n > max) {
       if (cls === 'TRIVIAL') fail(`the ${cls} pipeline allows at most ${maxText} code paths (content and document paths are not counted); this plan has ${n} ${bytes('—')} reclassify`);
@@ -289,12 +296,13 @@ export function verifyScopeExistence(ctx, id, mode) {
 /** `require_mutation_budget ID` @param {Context} ctx @param {string} id */
 function requireMutationBudget(ctx, id) {
   const dir = runDir(ctx, id);
-  const n = planTestAcs(fileText(ctx, `${dir}/PLAN.md`) ?? '');
+  const n = mutantNeedFor(ctx, id);
   const b = mutationBudget(ctx, id);
   if (!(BigInt(n) > BigInt(b))) return;
+  if (applyApprovedBudget(ctx, id)) return;   // A359: the budget the user already approved for this plan is applied here
   const r = latestRequest(ctx, id, 'mutation_budget');
   if (!(r !== null && gateField(ctx, r, 'bound') === approvalBound(ctx, id, 'mutation_budget'))) requestApproval(ctx, id, 'mutation_budget');
-  fail(`PLAN ## Tests names ${n} criteria but the mutation budget is ${b} (one claim mutant per criterion is the minimum): relay the approval request above once; after the user's approval run 'agent.sh raise-budget ${id} ${n}' and freeze again (or cut criteria from the plan)`);
+  fail(`${n === planTestAcs(fileText(ctx, `${dir}/PLAN.md`) ?? '') ? `PLAN ## Tests names ${n} criteria` : `the plan needs a mutation budget of ${n} (its ## Test review budget)`} but the mutation budget is ${b} (one claim mutant per criterion is the minimum): relay the approval request above once; after the user's approval run 'agent.sh raise-budget ${id} ${n}' and freeze again (or cut criteria from the plan)`);
 }
 
 /** `verify_plan_validation ID` (A162) @param {Context} ctx @param {string} id */
@@ -393,7 +401,7 @@ function freezeApprovals(ctx, id, mode) {
   }
   const bad = verifyIntentProvenance(ctx, id).map((x) => `${x} `).join('');
   if (bad !== '') fail(`INTENT.md records the user's answer to scope decision(s) ${bad}, but those words are in no captured user prompt, or are a blanket 'use your recommended option' for a decision other than report: an answer recorded as the user's must be what the user said, and a blanket answer never decides a fix (A105: record the decision as report, or ask for the user's scope approval)`);
-  if (mode === 'refreeze' && fixRoundsUsed(ctx, dir) > maxFixRounds(ctx)) {
+  if (mode === 'refreeze' && fixRoundsUsed(ctx, dir) > maxFixRounds(ctx, dir)) {
     const a = findApproval(ctx, id, 'budget', plan);
     if (a === null) fail(`the fix rounds are exhausted: only 'agent.sh terminate ${id} FAILED', or a refreeze with the user's budget approval for this PLAN.md ('agent.sh request-approval ${id} budget')`);
     out.push(a);
@@ -408,6 +416,14 @@ function freezeApprovals(ctx, id, mode) {
       if (a === null) fail(`the amendment adds or changes a line of PLAN.md ## Test exceptions: that section justifies a real wait, a test over its budget or an unmeasured test and is frozen with the first plan; an amendment cannot change it (awaiting the owner's decision whether the user may approve such a change). Remove the change to the section`);
       if (!out.includes(a)) out.push(a);
     }
+  }
+  // A359 (Core invariant 3): a `## Test review budget` whose rounds or minutes exceed the config defaults would let the plan's own author lift the bound of the tests review loop, so
+  // the freeze (the first and every refreeze) takes the user's `scope` approval for this exact PLAN.md. Lower values need none.
+  const above = reviewBudgetAboveDefaults(ctx, fileText(ctx, `${dir}/PLAN.md`) ?? '');
+  if (above !== '') {
+    const a = findApproval(ctx, id, 'scope', plan);
+    if (a === null) fail(`PLAN.md ## Test review budget sets a cap above the defaults (${above}): that bound is not the plan author's to raise. The user's scope approval for this PLAN.md is required ('agent.sh request-approval ${id} scope'), or lower the values to the config defaults`);
+    if (!out.includes(a)) out.push(a);
   }
   // A285: a plan with `## Test exceptions` takes the user's `scope` approval for this exact PLAN.md when one exists (any freeze, not only a changed section): the ledger row records it, and
   // only then does a line clear a finding. None is not a refusal of the freeze: the lines are unapproved and clear nothing (in a night batch the approved summary may list them instead).
@@ -571,6 +587,9 @@ export function freezeRun(ctx, id, word, amendment) {
     const ba = batchAnswerRow(ctx, id, 'exempt');
     if (ba !== null) ctx.err(`note: the user answered the batch pre-flight question ${ba[2]} for ${id} with option ${ba[0]} (a: document paths take a tdd_exemption with a specific reason; b: each needs a test); the plan follows it (A200)\n`);
   }
+  // A366 (issue 338 U9): a task of an approved batch freezes with an empty lint that is not declared none: a warning, never a refusal
+  const lintW = lintWarning(ctx);
+  if (lintW !== '' && approvedBatchTask(ctx, id).why === '') ctx.err(`warning: ${lintW} (the batch summary named it)\n`);
   const cls = pipelineClass(ctx, dir);
   if ((cls === 'COMPLEX' || cls === 'CRITICAL') && !planRollbackPresent(plan)) ctx.err(`warning: PLAN.md '## Risk' has no rollback note; a ${cls} plan carries 'rollback: <feature flag, how a migration is reversed, the first step if production breaks>' there, a few lines at most (A202)\n`);
   // A202: a `kind:` the script does not agree with is told, and the path is treated as code

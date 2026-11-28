@@ -3,7 +3,7 @@
 # phrase may contain spaces); the one exception is commands.build|test|lint, which may be a block list of
 # commands (A173). `agent.sh config-get <dotted.key>` reads a value (the items, one per line, for a list),
 # `agent.sh config-check` validates the file. Semantics: .agents/WORKFLOW.md and .agents/GATES.md.
-proofline_version: 0.0.173
+proofline_version: 0.0.203
 # The canonical integration branch (detected by init). No task implements on it directly.
 canonical_branch: main
 # orchestrated: the lead never writes product code (D2). standalone: the lead implements (protocol tier).
@@ -152,6 +152,8 @@ test_trust:
   repeat: 5
   mutation_budget: 20
   slow_ratio: 3
+  review_rounds: 4
+  review_minutes: 120
 # Test speed and determinism (A275, issue 265). test_budgets: per test kind (unit, integration, e2e) the longest ONE test may take (test_ms) and the longest
 # the tests of that kind in a run may take together (suite_ms), in milliseconds, times timeouts.scale. The defaults come from a measurement of this repository's
 # own suites (docs/decisions.md A275) and are generous. A PLAN.md `## Test budgets` line with numbers wins over these values for its kind (plan, then config).
@@ -207,6 +209,14 @@ security:
     allow:
     deny:
   audit_command:
+  # advisory_check: `on` sends the package NAMES and VERSIONS of your npm lock file to the public npm registry (your consent; off by default).
+  # A373: `on` is your one-time consent for the control plane to ask the advisory service ONCE about the lock file when a run's diff touches dependencies (`agent.sh advisory-check`).
+  # It sends ONLY the package names and versions of the root package-lock.json or npm-shrinkwrap.json to registry.npmjs.org over HTTPS (one POST per batch of 500 packages), so it is
+  # off until you set it here by hand (empty or `off` = not run). No npm and no project script or config runs or is read (the lock is only parsed as JSON), and no proxy is used:
+  # on a network that allows only a proxy the check records a failed request (`network error`), never a clean result. Only npm locks are checked.
+  # NOTE: EVERY package name in the lock is sent to the PUBLIC registry, private or internal scoped names (`@corp/internal`) included, and this setting is your consent for that:
+  # if you have private packages, leave it off.
+  advisory_check:
 
 # Input validation at entry points (A162). Every key but `code_patterns` is an alternation of words (an extended
 # regular expression, case-insensitive) that agent.sh and the plan-contract and qa-plan validators read as WHOLE words
@@ -359,6 +369,8 @@ pipelines:
     max_explorers: 2
     max_scope_paths: 15
     dispatch_timeout_seconds: 7200
+    max_fix_rounds: 3
+    mutation_budget: 30
   CRITICAL:
     evidence: yes
     qa: yes
@@ -367,6 +379,8 @@ pipelines:
     max_explorers: 3
     max_scope_paths: 12
     dispatch_timeout_seconds: 7200
+    max_fix_rounds: 3
+    mutation_budget: 30
 # Execution policy (D5, D7): read by the Node core (cli exec-policy, cli runtime-detect) and dispatch.sh.
 execution_policy:
   # Policy semantics version; bump when resolution or escalation behaviour changes.
@@ -393,6 +407,12 @@ execution_policy:
     codex:
       models: gpt-6-luna gpt-6-sol gpt-6-astra
       efforts: none low medium high xhigh
+  # Repeated work (A362): a role dispatched again on the same task (a fix round, a re-review, a redispatch; not the parallel explorers of one planning phase) runs on at most
+  # this model of its runtime's ladder and never above the model of its first attempt. The role's tier floor still wins, so a security reviewer (tier 3) is never lowered.
+  # The strongest rung is for the first attempt; an explicit --model of the operator is not capped. Remove the key (or name the top rung) to switch the cap off.
+  repeat_model_cap:
+    claude: sonnet
+    codex: gpt-6-sol
 # Capability tier (1..3) of every runtime model; role tier floors are checked against it (D5, D7).
 # A ladder model without an entry gets its ladder position as tier.
 capabilities:
@@ -463,3 +483,31 @@ dispatch:
 rules:
   budget_bytes: 4000
   unused_after_reviews: 10
+# Most bytes of stdout of the commands the lead calls all day (batch-next, batch-status, digest, friction; next, status, pipeline and questions state what is required and are never cut) when run as a process (A365): the rest
+# is one line `...N more bytes: agent.sh <command> --full`. 0 = no cap, otherwise at least 200.
+output_cap_bytes: 6000
+# Codex worker sandbox (A372): what a Codex worker may do beyond the default profile, which has no outbound network and no loopback listener. Your decision, written by you in this
+# file (the hook denies the Write and Edit tools and the common Bash spellings, a Codex worker has .agents read-only; that is a tripwire, not a boundary: your review of config changes is); init and upgrade never change a value. Anything but `on` / `claude` reads as off.
+#   network: on lets the Codex workers of this project reach the network (a worker could send repository content out or fetch code; the profile has one switch, no domain list).
+#   local_server: names a loopback listener (a test that starts a local server); it NEEDS `network: on` (Codex 0.172: the listener needs network.enabled, local_server alone grants nothing, and no loopback-only grant exists).
+#   failover: claude hands a Codex implementer that the sandbox stopped to the Claude implementer (reason sandbox_block); off parks it BLOCKED with the guidance.
+# `proofline doctor`, the batch summary and the status block show the state; a plan with network or local-server commands is warned about before the implementer starts.
+codex:
+  sandbox:
+    network: off
+    local_server: off
+    failover: off
+# The light profile (A364, issue 338 C4): weight by work type. A run is light only while ALL of this holds, and the control plane re-checks it at every call from the task type of the
+# sealed TASK.md (the user's), the class, the plan and the changed paths (nothing is stored, a later change reclassifies upward at once): the task `type:` is one of `types`; the class is one of
+# `classes`; EVERY plan scope path and changed path matches `content_globs` (a positive list: documentation text and images, default `*.md *.mdx *.txt *.rst *.adoc *.png *.jpg *.jpeg *.gif *.webp *.avif`;
+# json, xml, html, svg, css, scripts, tests and configuration are NOT content) and none is a risky or dependency path (review.risky_paths and the ecosystem sets), a CI or configuration path
+# (never_paths: also Markdown under skills/, roles/, adapters/ and control-plane/ at any depth, which CONTRIBUTING counts as code) or code-like Markdown (review.code_like_markdown); the plan has no `## Data`, no destructive flag and no risk focus
+# other than the plain visual one. Under it the tests review is told that mutation testing is not required (the mutation budget approval is not asked, and the control plane does NOT enforce
+# that the reviewer skips mutants: gate.mjs keeps its cap) and the optional design group of the visual check is off by instruction. Every gate stays required: SECRETS, SECURITY (tier full),
+# the reviews of the tier, QA and VERIFY. A TASK `type` can only be set before the plan is frozen (the task is sealed with the plan).
+profiles:
+  light:
+    types: content docs
+    classes: TRIVIAL STANDARD
+    content_globs: "*.md *.mdx *.txt *.rst *.adoc *.png *.jpg *.jpeg *.gif *.webp *.avif"
+    never_paths: "skills/** roles/** adapters/** control-plane/** **/skills/** **/roles/** **/adapters/** **/control-plane/** .github/** .gitlab-ci.yml .gitlab/** .circleci/** azure-pipelines.yml Jenkinsfile .agents/** .claude/** .codex/** Dockerfile* docker-compose* compose.* .env* *.env **/config/** **/*.config.* *.conf *.cfg *.ini *.toml *.yml *.yaml"
