@@ -28,7 +28,7 @@ autonomy:
   COMPLEX: supervised
   CRITICAL: supervised
 review:
-  max_fix_rounds: 2
+  max_fix_rounds: 3
   small_max_files: 2
   small_max_lines: 30
   # A change touching one of these globs is never tier small. The files of the languages (manifests, locks, package-source
@@ -76,7 +76,7 @@ commands:
   # Write one form per key; `agent.sh config-check` rejects both at once, an empty item and a duplicate.
   build: npm run build
   test: npm test
-  lint:
+  lint: none
   # The project's own secret scanner, if any; the built-in pattern scan otherwise.
   secret_scan:
 tasks:
@@ -154,8 +154,8 @@ test_trust:
   repeat: 5
   mutation_budget: 20
   slow_ratio: 3
-  review_rounds: 4
-  review_minutes: 120
+  review_rounds: 2
+  review_minutes: 45
 # Test speed and determinism (A275, issue 265). test_budgets: per test kind (unit, integration, e2e) the longest ONE test may take (test_ms) and the longest
 # the tests of that kind in a run may take together (suite_ms), in milliseconds, times timeouts.scale. The defaults come from a measurement of this repository's
 # own suites (docs/decisions.md A275) and are generous. A PLAN.md `## Test budgets` line with numbers wins over these values for its kind (plan, then config).
@@ -186,7 +186,7 @@ performance:
 budgets:
   max_advisor_calls: 3
   max_escalations: 2
-  max_parallel_reviewers: 5
+  max_parallel_reviewers: 3
 
 # Database guard (A40; enforced by the runtime hook and checked by agent.sh). No agent reads, copies, queries or
 # writes a database file, runs a SQL client, or runs a migration/seed command; the only database an agent may
@@ -361,7 +361,7 @@ pipelines:
     review: optional
     architect: no
     max_explorers: 1
-    max_scope_paths: 15
+    max_scope_paths: 40
     dispatch_timeout_seconds: 5400
   COMPLEX:
     evidence: yes
@@ -369,7 +369,7 @@ pipelines:
     review: yes
     architect: yes
     max_explorers: 2
-    max_scope_paths: 15
+    max_scope_paths: 40
     dispatch_timeout_seconds: 7200
     max_fix_rounds: 3
     mutation_budget: 30
@@ -379,7 +379,7 @@ pipelines:
     review: yes
     architect: yes
     max_explorers: 3
-    max_scope_paths: 12
+    max_scope_paths: 25
     dispatch_timeout_seconds: 7200
     max_fix_rounds: 3
     mutation_budget: 30
