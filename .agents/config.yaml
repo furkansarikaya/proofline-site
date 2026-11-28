@@ -13,10 +13,12 @@ profile: balanced
 runtime:
   lead: claude
   worker: claude
-  reviewers: claude
+  reviewers: codex
   # Optional per-role override, for example `security_reviewer: claude`.
   roles:
     implementer: claude
+    qa: claude
+    verifier: claude
 # Specialist failover (D7): auto | ask | off.
 failover: auto
 # supervised: freeze needs a plan approval. autonomous: no stop before CODE_DONE (D3).
@@ -494,8 +496,8 @@ output_cap_bytes: 6000
 # `proofline doctor`, the batch summary and the status block show the state; a plan with network or local-server commands is warned about before the implementer starts.
 codex:
   sandbox:
-    network: off
-    local_server: off
+    network: on
+    local_server: on
     failover: off
 # The light profile (A364, issue 338 C4): weight by work type. A run is light only while ALL of this holds, and the control plane re-checks it at every call from the task type of the
 # sealed TASK.md (the user's), the class, the plan and the changed paths (nothing is stored, a later change reclassifies upward at once): the task `type:` is one of `types`; the class is one of
