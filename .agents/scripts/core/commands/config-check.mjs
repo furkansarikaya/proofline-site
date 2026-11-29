@@ -73,9 +73,9 @@ export function checkConfigLines(lines) {
     if (k === 'risk.unsupported') en(k, v, 'block|report');
     if (top === 'validation' && k !== 'validation' && !/^validation\.(entry_words|entry_candidates|entry_input|entry_new|entry_output|entry_skip|code_patterns)$/.test(k)) bad(`unknown validation key: ${k} (want validation.entry_words, entry_candidates, entry_input, entry_new, entry_output, entry_skip or code_patterns)`);
     if (top === 'codex' && k !== 'codex' && k !== 'codex.sandbox') {
-      if (k === 'codex.sandbox.network' || k === 'codex.sandbox.local_server') en(k, v, 'on|off');
+      if (k === 'codex.sandbox.network' || k === 'codex.sandbox.local_server') en(k, v, 'on|off');   // A386: retired, accepted from an older file (doctor says they do nothing)
       else if (k === 'codex.sandbox.failover') en(k, v, 'claude|off');
-      else bad(`unknown codex key: ${k} (want codex.sandbox.network, codex.sandbox.local_server or codex.sandbox.failover)`);
+      else bad(`unknown codex key: ${k} (want codex.sandbox.failover)`);
     }
     if (top === 'rules' && k !== 'rules') { if (!/^rules\.(budget_bytes|unused_after_reviews)$/.test(k)) bad(`unknown rules key: ${k} (want rules.budget_bytes or rules.unused_after_reviews)`); else num(k, v); }
     if (top === 'visual' && k !== 'visual') { if (!/^visual\.(ascii_turkish_words|ascii_turkish_allow)$/.test(k)) bad(`unknown visual key: ${k} (want visual.ascii_turkish_words or visual.ascii_turkish_allow)`); else if (!/^[A-Za-z]*([ ,]+[A-Za-z]+)*[ ,]*$/.test(v)) bad(`${k} must be ASCII words separated by spaces: ${v}`); }
@@ -109,7 +109,7 @@ export function checkConfigLines(lines) {
     else if (k === 'git.platform') en(k, v, 'github|gitlab|azure|bitbucket|other');
     else if (k === 'git.platform_host') { if (v !== '' && !/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(v)) bad(`git.platform_host is a bare host name such as gitlab.company.com (no scheme, port, path or spaces): ${v}`); }
     else if (k === 'git.commit_trailer' || /^git\.commit_trailer\.[0-9]+$/.test(k)) { if (v !== '') trailerItems.push(v); }
-    else if (k === 'tasks.adapter') en(k, v, 'markdown|github|jira|linear');
+    else if (k === 'tasks.adapter') en(k, v, 'markdown|github|gitlab|jira|linear');
     else if (top === 'design_docs' && P(2) === 'design' && P(3) !== '') {
       if (P(3) === 'shared' && P(4) === '') { if (/^\//.test(v) || REL_UP.test(v)) bad(`${k} must be project-relative: ${v}`); }
       else if (P(3) === 'surfaces' && P(4) === '') hs = true;
