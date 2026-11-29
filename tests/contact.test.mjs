@@ -1777,7 +1777,9 @@ it('contact: the last menu item is Contact on every built page in its language a
     assert.equal($('header nav a').length, 4, `${rel}: four entries`);
     // The entry is a plain item of the menu: the header controls follow it, in the order brand, menu, GitHub, language, theme.
     const controls = $('header a[href], header button').toArray().map((el) => el.attribs.id ?? el.attribs.class ?? 'menu');
-    assert.deepEqual(controls.slice(-3), rel === '404.html' ? ['menu', 'b-gh', 'b-theme'] : ['b-gh', 'b-lang', 'b-theme'], `${rel}: the GitHub icon, the language link and the theme button come after the menu`);
+    // A synced page without a Turkish pair (TASK-052) prints its language link only when the target is built; the Turkish docs home is a later task, so it prints none.
+    const unpairedSynced = /^(?:tr\/)?docs\//.test(rel) && $('link[hreflang]').length === 0;
+    assert.deepEqual(controls.slice(-3), rel === '404.html' || unpairedSynced ? ['menu', 'b-gh', 'b-theme'] : ['b-gh', 'b-lang', 'b-theme'], `${rel}: the GitHub icon, the language link and the theme button come after the menu`);
   }
   for (const [lang, , address] of PAGES) {
     assert.deepEqual(page(lang)('header nav a[aria-current="page"]').toArray().map((a) => a.attribs.href), [address], `${address}: the contact page marks its own entry`);

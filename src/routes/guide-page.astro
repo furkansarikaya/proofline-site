@@ -1,0 +1,20 @@
+---
+// The Turkish guides (TASK-052): one page for each Turkish guide of the manifest, paired with its English guide by the header of the file. The route
+// `/tr/docs/guides/[slug]` is injected by astro.config.mjs.
+import Base from '../layouts/Base.astro';
+import SyncedPage from '../components/SyncedPage.astro';
+import { syncedSite } from '../lib/synced.ts';
+
+export function getStaticPaths() {
+  const prefix = '/tr/docs/guides/';
+  return syncedSite().entries
+    .filter((entry) => entry.lang === 'tr')
+    .map((entry) => ({ params: { slug: entry.address.slice(prefix.length, -1) }, props: { entry } }));
+}
+
+const { entry } = Astro.props;
+---
+
+<Base path={entry.address} title={{ kind: 'synced', h1: entry.h1 }} lead={entry.lead}>
+  <SyncedPage entry={entry} />
+</Base>

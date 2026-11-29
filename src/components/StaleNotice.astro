@@ -1,0 +1,14 @@
+---
+// The note above the H1 of a Turkish guide whose English guide changed since the translation (TASK-052, FR-18, DESIGN-docs "Provenance"): text and one link, no icon,
+// no button, no live region, no commit or blob id. Its rules are in src/styles/docs-synced.css (imported by Base.astro, so the build keeps one stylesheet).
+interface Props {
+  /** The address of the English guide. */
+  href: string;
+  /** The H1 of the English guide, the text of the link. */
+  h1: string;
+}
+
+const { href, h1 } = Astro.props;
+---
+
+<div class="stale" role="note">Bu çeviriden sonra İngilizce sayfa değişti, bu yüzden bu sayfa güncel olmayabilir. İngilizce metin esastır: <a href={href} lang="en">{h1}</a>.</div>

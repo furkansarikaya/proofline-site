@@ -6,10 +6,14 @@
 import Github from '../../assets/icons/github.svg';
 import Moon from '../../assets/icons/moon.svg';
 import Sun from '../../assets/icons/sun.svg';
-import { NOT_FOUND } from '../../lib/indexing.ts';
+import { NOT_FOUND, pageAddresses } from '../../lib/indexing.ts';
 import { HOME } from '../../lib/meta.ts';
 import { REPO_URL, menu } from '../../lib/nav.ts';
+import { syncedAddresses } from '../../lib/synced.ts';
 import { langOf, switcherTarget } from '../../lib/translations.ts';
+
+// The pages written for the site: only the keys of the glob are used, as in src/pages/sitemap.xml.ts.
+const siteFiles = Object.keys(import.meta.glob('../../pages/**/*.astro')).map((file) => file.replace('../../pages', '.'));
 
 interface Props {
   /** The address of the page being built, with the trailing slash (`/404.html` for the not-found page). */
@@ -19,6 +23,9 @@ interface Props {
 const { path } = Astro.props;
 const lang = langOf(path);
 const target = switcherTarget(path);
+// A page with no pair leads to the home of the other language's docs, which may not be built yet (the docs home is a later task): that link is printed only when its
+// target is in the build (the site pages and the synced pages), so no built page links to a missing address. A paired page always keeps its link.
+const showLanguage = path !== NOT_FOUND && (target.translated || pageAddresses(siteFiles, syncedAddresses()).includes(target.href));
 
 const TEXT = {
   en: {
@@ -48,7 +55,7 @@ const TEXT = {
     </nav>
     <div class="tools">
       <a class="tool" id="b-gh" href={REPO_URL} aria-label={TEXT.github}><Github /></a>
-      {path !== NOT_FOUND && <a class="tool" id="b-lang" href={target.href} lang={target.lang} hreflang={target.lang} aria-label={TEXT.languageName}>{TEXT.language}</a>}
+      {showLanguage && <a class="tool" id="b-lang" href={target.href} lang={target.lang} hreflang={target.lang} aria-label={TEXT.languageName}>{TEXT.language}</a>}
       <button type="button" class="tool theme" id="b-theme" aria-label={TEXT.themeLight} data-name-light={TEXT.themeLight} data-name-dark={TEXT.themeDark}>
         <span class="cell cell-sun"><Sun /></span><span class="cell cell-moon"><Moon /></span>
       </button>

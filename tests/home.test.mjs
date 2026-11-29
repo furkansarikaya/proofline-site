@@ -536,7 +536,8 @@ describe('home pages', { timeout: 120000 }, () => {
       if (/\.(?:woff2|png|ico|svg)$/.test(file)) continue;
       for (const match of read(`src/${file}`).matchAll(/set:html=\{([^}]+)\}/g)) uses.push([file, match[1]]);
     }
-    assert.deepEqual(uses, [['components/marketing/RealOutput.astro', 'renderMarkdown(text)'], ['layouts/Base.astro', 'tag'], ['layouts/Base.astro', 'head.jsonLd']]);
+    // The synced pages (TASK-052) print the html of the same transform: the heading and the body of a document, each from `transformDocument` through the link map.
+    assert.deepEqual(uses, [['components/SyncedPage.astro', 'entry.head'], ['components/SyncedPage.astro', 'entry.body'], ['components/marketing/RealOutput.astro', 'renderMarkdown(text)'], ['layouts/Base.astro', 'tag'], ['layouts/Base.astro', 'head.jsonLd']]);
     assert.match(read('src/components/marketing/RealOutput.astro'), /import \{ renderMarkdown \} from '\.\.\/\.\.\/\.\.\/scripts\/lib\/transform\.mjs';/);
   });
 

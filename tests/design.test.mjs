@@ -706,9 +706,12 @@ describe('built site', () => {
     assert.ok(files.length >= 7, 'the scan read the sources and the built files');
     for (const [name, raw] of files) {
       const text = name.endsWith('.css') ? stripComments(raw) : name.endsWith('.html') ? withoutContactLinks(name, withoutCloneLine(name, withoutRepositoryLinks(withoutHeadMetadata(raw)))) : raw;
-      assert.doesNotMatch(text, /https?:\/\//i, `${name} names no host`);
+      // The synced documents (TASK-052) name hosts and write `url(...)` in their own text (a URL in a command, a link to another site, a CSS example); the host check and the
+      // url check skip those pages, the @import check and every stylesheet and every other page stay in the scan.
+      const synced = /^dist\/(?:tr\/)?docs\/.*\.html$/.test(name);
+      if (!synced) assert.doesNotMatch(text, /https?:\/\//i, `${name} names no host`);
       assert.doesNotMatch(text, /@import/i, `${name} has no @import`);
-      for (const m of text.matchAll(/url\(\s*(["']?)([^"')]*)\1\s*\)/gi)) {
+      for (const m of synced ? [] : text.matchAll(/url\(\s*(["']?)([^"')]*)\1\s*\)/gi)) {
         assert.ok(m[2].startsWith('/fonts/') || m[2].startsWith('/_astro/'), `${name}: url(${m[2]}) starts with /fonts/ or /_astro/`);
       }
     }

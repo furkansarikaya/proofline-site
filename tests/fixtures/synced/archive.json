@@ -1,0 +1,65 @@
+{
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "tag": "v9.9.9",
+  "routeLocks": {
+    "first": [
+      "README.md",
+      "docs/guides/daily-use.md",
+      "docs/guides/prompt-catalogue.md",
+      "docs/guides/tr/gunluk-kullanim.md",
+      "docs/concepts/workflow.md",
+      "docs/concepts/gates.md",
+      "docs/proof.md",
+      "docs/limits.md",
+      "skills/tdd-proof/SKILL.md",
+      "skills/qa-plan/SKILL.md",
+      "skills/api-design/SKILL.md",
+      "docs/decisions.md",
+      "docs/adr/0001.md",
+      "docs/skills/tdd-proof-decisions.md",
+      "skills/tdd-proof/references/a.md",
+      "skills/tdd-proof/assets/b.md",
+      "docs/guides/tr/nested/deep.md",
+      "docs/guides/notes.txt",
+      "docs/concepts/sub/deeper.md",
+      "src/docs/proof.md"
+    ],
+    "second": [
+      "README.md",
+      "docs/concepts/a.md",
+      "docs/concepts/b.md",
+      "docs/concepts/c.md",
+      "docs/concepts/d.md",
+      "skills/only-one/SKILL.md",
+      "docs/guides/tr/x/y.md"
+    ]
+  },
+  "files": {
+    "README.md": "# proofline\n\nThe root file of the fixture.\n",
+    "docs/decisions.md": "# Decisions\n\nNot a page.\n",
+    "references/x.md": "# Reference x\n",
+    "docs/guides/daily-use.md": "# Daily use\n\nThe daily loop of the fixture, from a request to a merged change.\n\nSee [the workflow](../concepts/workflow.md#real-output), [the skill](../../skills/tdd-proof/SKILL.md) and [the decisions](../decisions.md).\n",
+    "docs/guides/prompt-catalogue.md": "# Prompt catalogue\n\nThe prompts of the fixture, one for each step of the daily loop.\n",
+    "docs/guides/hostile.md": "# Hostile\n\nText with <script>alert(1)</script> and <img src=x onerror=alert(1)> and [js](javascript:alert(1)) and a <placeholder> word in it.\n\n<iframe src=\"x\"></iframe>\n\n<div onclick=\"alert(1)\">raw html</div>\n\n[daily](daily-use.md)\n",
+    "docs/concepts/workflow.md": "# Workflow\n\nThe workflow of the fixture with a <TASK-ID> placeholder.\n\n## Real output\n\nThe output is real.\n",
+    "docs/concepts/gates.md": "# Gates\n\nThe gates of the fixture, each one checks the same tree.\n",
+    "docs/proof.md": "# Proof, not promises\n\nThe proof of the fixture.\n",
+    "docs/limits.md": "# What it does not do\n\nThe limits of the fixture.\n",
+    "skills/tdd-proof/SKILL.md": "---\nname: tdd-proof\ndescription: Implements a change test-first with recorded proof of the red and the green run.\nmetadata:\n  version: \"1.0\"\n---\n\n<!-- shared rules, kept upstream -->\n\n# tdd-proof\n\nThe tdd-proof skill of the fixture.\n\n| Step | Command |\n| --- | --- |\n| red | [workflow](../../docs/concepts/workflow.md) |\n",
+    "skills/qa-plan/SKILL.md": "---\nname: qa-plan\ndescription: Writes the QA plan of a task before the code, one scenario for each criterion.\nmetadata:\n  version: \"1.0\"\n---\n\n<!-- shared rules, kept upstream -->\n\n# qa-plan\n\nThe qa-plan skill of the fixture.\n",
+    "skills/api-design/SKILL.md": "---\nname: api-design\ndescription: Designs the contract of an interface before anyone implements it.\nmetadata:\n  version: \"1.0\"\n---\n\n<!-- shared rules, kept upstream -->\n\n# api-design\n\nThe api-design skill of the fixture.\n"
+  },
+  "turkish": {
+    "daily": {
+      "fresh": "# Günlük kullanım\n<!-- translated-from: docs/guides/daily-use.md; blob: {{blob:docs/guides/daily-use.md}} -->\n\nFixture kılavuzunun günlük döngüsü: bir istekten birleştirilmiş bir değişikliğe.\n\n[Kavram](../../concepts/workflow.md)\n",
+      "stale": "# Günlük kullanım\n<!-- translated-from: docs/guides/daily-use.md; blob: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -->\n\nFixture kılavuzunun günlük döngüsü: bir istekten birleştirilmiş bir değişikliğe.\n\n[Kavram](../../concepts/workflow.md)\n",
+      "headerless": "# Günlük kullanım\n\nBu çeviri başlık satırı olmadan yazıldı ve derleme bunu reddetmeli.\n",
+      "wrongpath": "# Günlük kullanım\n<!-- translated-from: docs/concepts/workflow.md; blob: {{blob:docs/concepts/workflow.md}} -->\n\nBu başlık İngilizce bir kılavuzu değil bir kavram sayfasını gösteriyor.\n"
+    },
+    "prompt": "# Prompt kataloğu\n<!-- translated-from: docs/guides/prompt-catalogue.md; blob: {{blob:docs/guides/prompt-catalogue.md}} -->\n\nFixture istemlerinin kataloğu, günlük döngünün her adımı için bir tane.\n"
+  },
+  "broken": {
+    "docs/guides/broken-a.md": "# Broken a\n\nOne [missing](missing-a.md) link.\n",
+    "docs/concepts/broken-b.md": "# Broken b\n\nLine two.\n\nAnother [gone](../../nothing/gone/) link.\n"
+  }
+}
