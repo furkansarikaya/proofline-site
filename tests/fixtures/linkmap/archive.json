@@ -1,0 +1,27 @@
+{
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "files": {
+    "README.md": "# proofline\n\nThe root file.\n",
+    "references/x.md": "# Reference x\n",
+    "assets/logo.svg": "logo\n",
+    "docs/decisions.md": "# Decisions\n",
+    "docs/assets/img.png": "png\n",
+    "docs/proof.md": "# Proof\n",
+    "docs/limits.md": "# Limits\n",
+    "docs/concepts/workflow.md": "# Workflow\n\n## Real output\n\nThe output is real.\n",
+    "skills/tdd-proof/SKILL.md": "# TDD proof\n",
+    "docs/guides/existing-project.md": "# Existing project\n",
+    "docs/guides/daily-use.md": "# Daily use\n\n[workflow](../concepts/workflow.md) [real](../concepts/workflow.md#real-output)\n\n[guide](existing-project.md) [skill](../../skills/tdd-proof/SKILL.md) [proof](../proof.md) [limits](../limits.md)\n\n[ref](../../references/x.md#part) [decisions](../decisions.md) [dir](../../assets/) [readme](../../README.md)\n\n![a](../assets/img.png)\n",
+    "docs/guides/tr/prompt-katalogu.md": "# Prompt katalogu\n",
+    "docs/guides/tr/gunluk-kullanim.md": "# Gunluk kullanim\n\n[g](../daily-use.md) [p](prompt-katalogu.md)\n",
+    "docs/guides/broken-file.md": "# Broken file\n\n[x](missing.md)\n",
+    "docs/guides/broken-dir.md": "# Broken directory\n\n[d](../../nothing/)\n",
+    "docs/guides/broken-image.md": "# Broken image\n\n![i](../assets/gone.png)\n",
+    "docs/guides/clean.md": "# Clean\n\n[ok](existing-project.md) [ref](../../references/x.md)\n",
+    "docs/guides/overflow.md": "# Overflow\n\n[o](../../../outside.md)\n\n[again](../../../docs/guides/daily-use.md)\n",
+    "docs/guides/tr/overflow.md": "# Overflow tr\n\n[o](../../../../outside.md)\n",
+    "docs/guides/absolute.md": "# Absolute\n\n[a](https://example.com/a) [m](mailto:a@example.com) [h](#heading) [p](//host/x)\n\n## Heading\n",
+    "docs/guides/suffix.md": "# Suffix\n\n[s](../concepts/workflow.md?x=1) [sf](../concepts/workflow.md?x=1#real-output)\n\n[b](../../README.md?x=1) [bf](../../README.md?x=1#frag)\n\n[t](../../assets/?x=1) [tf](../../assets/?x=1#frag)\n",
+    "docs/guides/fragment.md": "# Fragment\n\n[f](../concepts/workflow.md#no-such-heading) [g](../concepts/workflow.md#real-output)\n"
+  }
+}
