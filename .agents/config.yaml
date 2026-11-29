@@ -80,8 +80,7 @@ commands:
   # The project's own secret scanner, if any; the built-in pattern scan otherwise.
   secret_scan:
 tasks:
-  adapter: markdown
-  dir: .agents/tasks
+  adapter: github
   # How long one status-block update may take (1 to 300, times timeouts.scale); a slower tracker costs a note, never the run.
   status_block_seconds: 20
 design_docs:
