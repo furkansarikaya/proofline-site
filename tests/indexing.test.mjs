@@ -12,8 +12,13 @@ import { load } from 'cheerio';
 import { ENV_KEYS, NOT_FOUND, canonicalUrl, logLines, pageAddresses, readIndexing, robotsTxt, sitemapXml, verificationMeta } from '../src/lib/indexing.ts';
 import { ORIGIN, absoluteUrl } from '../src/lib/meta.ts';
 import { alternates, index } from '../src/lib/translations.ts';
+import { syncedRoutes, syncedSite } from '../src/lib/synced.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+// The built pages: the nine site pages and the synced pages of the committed lock (TASK-052), so no count is typed here.
+const SITE_HTML = ['404.html', 'claude-code-and-codex/index.html', 'contact/index.html', 'get-started/index.html', 'index.html', 'tr/baslarken/index.html', 'tr/claude-code-ve-codex/index.html', 'tr/iletisim/index.html', 'tr/index.html'];
+const SYNCED = syncedRoutes(JSON.parse(readFileSync(join(root, 'sync', 'lock.json'), 'utf8'))).map((address) => `${address.slice(1)}index.html`);
+const BUILT_HTML = [...SITE_HTML, ...SYNCED].sort();
 
 const CLOSED_ROBOTS = 'User-agent: *\nDisallow: /\n';
 const OPEN_ROBOTS = `User-agent: *\nAllow: /\n\nSitemap: ${ORIGIN}/sitemap.xml\n`;
@@ -245,6 +250,13 @@ describe('page list rules', () => {
     assert.deepEqual(pageAddresses(['./x/index/index.astro']), ['/x/index/'], 'only one index segment is removed');
   });
 
+  it('pageAddresses adds the addresses of the injected routes it is given, sorted and once, and still refuses an unlisted dynamic file', () => {
+    assert.deepEqual(pageAddresses(['./index.astro', './x/index.astro'], ['/docs/b/', '/docs/a/', '/x/', '/docs/a/']), ['/', '/docs/a/', '/docs/b/', '/x/']);
+    assert.deepEqual(pageAddresses(['./index.astro'], []), ['/'], 'an empty list adds nothing');
+    assert.throws(() => pageAddresses(['./[slug].astro'], ['/docs/a/']), /sitemap: dynamic route \.\/\[slug\]\.astro needs its addresses listed/, 'a dynamic file in the glob is still refused');
+    assert.throws(() => pageAddresses(['./index.astro'], ['docs/a']), /sitemap: address "docs\/a" must start and end with "\/"/);
+  });
+
   it('pageAddresses lists one address once, however many files and repeats lead to it', () => {
     assert.deepEqual(pageAddresses(['./x.astro', './x/index.astro']), ['/x/']);
     assert.deepEqual(pageAddresses(['./x/index.astro', './x/index.astro', './index.astro', './index.astro']), ['/', '/x/']);
@@ -356,7 +368,8 @@ describe('variant builds', () => {
   it('closed build: noindex on every page, closed robots.txt, no sitemap and the blocked log line', () => {
     const b = build('closed');
     const pages = htmlOf(b);
-    assert.deepEqual(pages, ['404.html', 'claude-code-and-codex/index.html', 'contact/index.html', 'get-started/index.html', 'index.html', 'tr/baslarken/index.html', 'tr/claude-code-ve-codex/index.html', 'tr/iletisim/index.html', 'tr/index.html']);
+    assert.ok(SYNCED.length > 0, 'the lock holds synced pages');
+    assert.deepEqual(pages, BUILT_HTML);
     assert.notDeepEqual(pages.filter((rel) => rel !== 'tr/iletisim/index.html'), pages, 'a build without the Turkish contact page differs from the list');
     for (const rel of pages) {
       const $ = pageOf(b, rel);
@@ -376,12 +389,13 @@ describe('variant builds', () => {
   it('production build: no robots meta, open robots.txt with the sitemap address, sitemap present and the allowed log line', () => {
     const b = build('production');
     const pages = htmlOf(b);
-    assert.deepEqual(pages, ['404.html', 'claude-code-and-codex/index.html', 'contact/index.html', 'get-started/index.html', 'index.html', 'tr/baslarken/index.html', 'tr/claude-code-ve-codex/index.html', 'tr/iletisim/index.html', 'tr/index.html']);
+    assert.deepEqual(pages, BUILT_HTML);
     assert.notDeepEqual(pages.filter((rel) => rel !== 'tr/iletisim/index.html'), pages, 'a build without the Turkish contact page differs from the list');
     for (const rel of pages) {
       const $ = pageOf(b, rel);
       assert.equal($('meta[name="robots"]').length, 0, `${rel} holds no robots meta`);
-      assert.doesNotMatch(read(b, rel), /noindex/, `${rel} holds no noindex`);
+      // A synced document may use the word in its own text (the visual-proof skill does); the robots meta above is the rule for those pages.
+      if (!SYNCED.includes(rel)) assert.doesNotMatch(read(b, rel), /noindex/, `${rel} holds no noindex`);
       assert.deepEqual(headSignature($), ['meta[charset]', 'meta[name=viewport]', 'title'], `${rel} head signature`);
     }
     assert.equal(read(b, 'robots.txt'), OPEN_ROBOTS);
@@ -416,13 +430,15 @@ describe('variant builds', () => {
     }
   });
 
-  it('sitemap lists the built pages with https addresses, trailing slashes and no lastmod', () => {
+  it('the sitemap lists every built page including the synced ones', () => {
     const b = build('production');
     const text = read(b, 'sitemap.xml');
     const expected = htmlOf(b).filter((rel) => rel !== '404.html').map((rel) => `${ORIGIN}${addressOf(rel)}`).sort();
     const entries = sitemapEntries(b);
     assert.deepEqual(entries.map((e) => e.loc), expected, 'the sitemap lists exactly the built pages except 404.html');
     assert.ok(expected.length >= 2);
+    assert.ok(SYNCED.length > 0, 'the lock holds synced pages');
+    for (const rel of SYNCED) assert.ok(entries.some((e) => e.loc === `${ORIGIN}${addressOf(rel)}`), `${rel} is in the sitemap`);
     const addresses = [...entries.map((e) => e.loc), ...entries.flatMap((e) => e.links.map((l) => l.href))];
     for (const address of addresses) {
       assert.ok(address.startsWith(`${ORIGIN}/`), `${address} starts with the https origin`);
@@ -462,7 +478,13 @@ describe('variant builds', () => {
     assert.deepEqual(byAddress.get(`${ORIGIN}/contact/`), byAddress.get(`${ORIGIN}/tr/iletisim/`), 'the contact pair lists the same three');
     assert.deepEqual(byAddress.get(`${ORIGIN}/contact/`).map((l) => l.href), [`${ORIGIN}/contact/`, `${ORIGIN}/tr/iletisim/`, `${ORIGIN}/contact/`], 'the contact pair points at its two pages, with x-default on the English one');
     assert.notDeepEqual(byAddress.get(`${ORIGIN}/contact/`), byAddress.get(`${ORIGIN}/get-started/`), 'the contact entry is not the get-started entry');
-    assert.deepEqual([...byAddress.keys()].sort(), [`${ORIGIN}/`, `${ORIGIN}/claude-code-and-codex/`, `${ORIGIN}/contact/`, `${ORIGIN}/get-started/`, `${ORIGIN}/tr/`, `${ORIGIN}/tr/baslarken/`, `${ORIGIN}/tr/claude-code-ve-codex/`, `${ORIGIN}/tr/iletisim/`], 'the sitemap lists exactly the eight pages of the four pairs');
+    // the pages with alternates are the eight pages of the four site pairs and the four guide pages (the pairs come from the Turkish headers)
+    const guidePages = syncedSite().pairs.flatMap((pair) => [`${ORIGIN}${pair.en}`, `${ORIGIN}${pair.tr}`]);
+    assert.equal(guidePages.length, 4, 'two guide pairs');
+    assert.deepEqual([...byAddress.entries()].filter(([, links]) => links.length > 0).map(([loc]) => loc).sort(),
+      [`${ORIGIN}/`, `${ORIGIN}/claude-code-and-codex/`, `${ORIGIN}/contact/`, `${ORIGIN}/get-started/`, `${ORIGIN}/tr/`, `${ORIGIN}/tr/baslarken/`, `${ORIGIN}/tr/claude-code-ve-codex/`, `${ORIGIN}/tr/iletisim/`, ...guidePages].sort(),
+      'the sitemap lists alternates for exactly the eight pages of the four pairs and the four guide pages');
+    assert.deepEqual(guidePages.map((loc) => byAddress.get(loc).map((l) => l.hreflang)), guidePages.map(() => ['en', 'tr', 'x-default']), 'the guide pages list en, tr and x-default');
     assert.equal(byAddress.has(`${ORIGIN}/tr/iletisim/`) && byAddress.has(`${ORIGIN}/contact/`), true, 'a sitemap without one of the contact pages would not list the pair');
     // a page with no pair has none, in the index and in a sitemap entry built for it
     assert.deepEqual(alternates('/solo/'), []);

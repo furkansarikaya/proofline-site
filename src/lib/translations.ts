@@ -72,11 +72,22 @@ export function createIndex(pairs: readonly Pair[]): TranslationIndex {
 
 export const index: TranslationIndex = createIndex(PAIRS);
 
+// The pairs read from the Turkish guides' headers (TASK-052): they are registered once the manifest is read, never typed. The exported `index` and `PAIRS` stay as
+// they are; `alternates` and `switcherTarget` read the exported index first and then the index that also holds the guide pairs.
+let guideIndex: TranslationIndex | null = null;
+
+/** Rebuilds the internal index from the typed pairs and `pairs`; a bad list throws with the index check and leaves the registered pairs as they were. An empty list removes them. */
+export function registerGuidePairs(pairs: readonly Pair[]): void {
+  guideIndex = pairs.length === 0 ? null : createIndex([...PAIRS, ...pairs]);
+}
+
 export function alternates(page: string): Alternate[] {
-  return index.alternates(page);
+  const typed = index.alternates(page);
+  return typed.length > 0 || guideIndex === null ? typed : guideIndex.alternates(page);
 }
 
 export function switcherTarget(page: string): SwitcherTarget {
+  if (guideIndex !== null && guideIndex.alternates(page).length > 0 && index.alternates(page).length === 0) return guideIndex.switcherTarget(page);
   return index.switcherTarget(page);
 }
 

@@ -1163,15 +1163,15 @@ it('agents page: every prop of both page files is passed and observed', async ()
 
 it('agents page: the command blocks and the limit use the existing classes and the page links no stylesheet of its own', () => {
   const styles = readdirSync(join(root, 'src', 'styles')).sort();
-  const KNOWN_SHEETS = ['base.css', 'components.css', 'contact.css', 'get-started.css', 'home.css', 'pipeline.css', 'tokens.css'];
-  assert.deepEqual(styles, KNOWN_SHEETS, 'src/styles holds the known files (contact.css since TASK-026) and no agents.css');
+  const KNOWN_SHEETS = ['base.css', 'components.css', 'contact.css', 'docs-synced.css', 'get-started.css', 'home.css', 'pipeline.css', 'tokens.css'];
+  assert.deepEqual(styles, KNOWN_SHEETS, 'src/styles holds the known files (contact.css since TASK-026, docs-synced.css since TASK-052) and no agents.css');
   // The rule itself: the old six-sheet list and a folder with a sheet of the agents page are not the known list.
   assert.notDeepEqual(['base.css', 'components.css', 'get-started.css', 'home.css', 'pipeline.css', 'tokens.css'], KNOWN_SHEETS, 'the old six-sheet list is told apart');
   assert.notDeepEqual([...KNOWN_SHEETS, 'agents.css'].sort(), KNOWN_SHEETS, 'a sheet of the agents page is told apart');
   assert.equal(existsSync(join(root, 'src', 'styles', 'agents.css')), false, 'no agents.css file');
   const layout = read('src/layouts/Base.astro');
-  const KNOWN_IMPORTS = ['tokens', 'base', 'components', 'pipeline', 'home', 'get-started', 'contact'].map((name) => `import '../styles/${name}.css';`);
-  assert.deepEqual(layout.match(/^import '[^']+\.css';$/gm), KNOWN_IMPORTS, 'Base.astro imports the known sheets (contact.css last since TASK-026) and no new one');
+  const KNOWN_IMPORTS = ['tokens', 'base', 'components', 'pipeline', 'home', 'get-started', 'contact', 'docs-synced'].map((name) => `import '../styles/${name}.css';`);
+  assert.deepEqual(layout.match(/^import '[^']+\.css';$/gm), KNOWN_IMPORTS, 'Base.astro imports the known sheets (docs-synced.css last since TASK-052) and no new one');
   // The rule itself: the old six imports, contact.css before get-started.css and an extra sheet are not the known list.
   assert.notDeepEqual(KNOWN_IMPORTS.slice(0, 6), KNOWN_IMPORTS, 'the old six-import list is told apart');
   assert.notDeepEqual([...KNOWN_IMPORTS.slice(0, 5), KNOWN_IMPORTS[6], KNOWN_IMPORTS[5]], KNOWN_IMPORTS, 'contact.css before get-started.css is told apart');

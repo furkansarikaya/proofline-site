@@ -1,0 +1,208 @@
+// The synced page manifest (TASK-052, ADR 0002 points 2 to 5, ADR 0003 points 4 to 7): every document of the synced set read from the cached, locked files,
+// its page, its Markdown copy, its provenance sentence, the guide pairs of the Turkish headers and the skills index. The routes (src/routes/*), the llms.txt
+// endpoint, the sitemap and the header read this one object. Every page and every copy goes through the one link map, whose `finish()` runs once after the last
+// of them, so one broken link stops the build with the combined error. The site code does not fetch and has no clock: the files are the ones `sync fetch` verified.
+// Erasable TypeScript only and relative imports spelled with `.ts` or `.mjs`, so Vite (the Astro build) and Node type stripping (`node --test`) load this file.
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { blobId, commitMismatch, validateLock, validatePin } from '../../scripts/lib/lock.mjs';
+import { loadLinkMap, siteAddress } from '../../scripts/lib/linkmap.mjs';
+import { markdownCopy } from '../../scripts/lib/markdown-copy.mjs';
+import { transformDocument } from '../../scripts/lib/transform.mjs';
+import { warn as warnLine } from './meta.ts';
+import type { Lang } from './meta.ts';
+import { checkStale, langOf, registerGuidePairs } from './translations.ts';
+import type { Pair } from './translations.ts';
+
+export interface SyncedEntry {
+  /** The repository path of the document. */
+  readonly path: string;
+  /** The page address, with the trailing slash. */
+  readonly address: string;
+  /** The address of the Markdown copy: the page address with `.md` in place of the trailing slash. */
+  readonly markdownAddress: string;
+  readonly lang: Lang;
+  /** The text of the document's one H1. */
+  readonly h1: string;
+  /** The lead of the meta description: the frontmatter description of a skill, the first paragraph as plain text of any other page. */
+  readonly lead: string;
+  /** The html of the H1 element and the html that follows it. */
+  readonly head: string;
+  readonly body: string;
+  /** The provenance sentence that sits under the H1. */
+  readonly provenance: string;
+  /** The Markdown copy. */
+  readonly copy: string;
+  /** The skill name and description of a skill page, else null. */
+  readonly skill: { readonly name: string; readonly description: string } | null;
+  /** The note of a Turkish guide whose English guide changed: the address and H1 of the English guide, else null. */
+  readonly note: { readonly href: string; readonly h1: string } | null;
+}
+
+export interface SyncedSite {
+  readonly pin: { readonly commit: string; readonly tag: string | null };
+  /** One entry for each synced document, sorted by page address. */
+  readonly entries: readonly SyncedEntry[];
+  /** The pairs of the Turkish guides' headers, sorted by English address. */
+  readonly pairs: readonly Pair[];
+}
+
+export interface SyncedOptions {
+  /** The sink of the build warnings; the default is the one warning line of the build. */
+  readonly warn?: (message: string) => void;
+  /** False leaves the translation index alone (the unit tests); the default registers the guide pairs. */
+  readonly register?: boolean;
+}
+
+const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const ENGLISH_GUIDE = /^docs\/guides\/[^/]+\.md$/;
+const SKILL = /^skills\/[^/]+\/SKILL\.md$/;
+const SHORT_COMMIT = 8;
+
+/** Throws the one error shape of this module: `synced: <where>: <message>`. */
+function fail(where: string, message: string): never {
+  throw new Error(`synced: ${where}: ${message}`);
+}
+
+/** The page addresses of a lock: one for each file inside the six globs of the address table (through the link map's table), sorted. A pure function of the lock. */
+export function syncedRoutes(lock: { readonly files: readonly { readonly path: string }[] }): string[] {
+  const addresses = new Set<string>();
+  for (const file of lock.files) {
+    const address = siteAddress(file.path);
+    if (address !== null) addresses.add(address);
+  }
+  return [...addresses].sort(byText);
+}
+
+/** The provenance sentence of a language: the pin's tag, or the first characters of the commit when the pin has no tag. */
+function provenanceOf(lang: Lang, pin: { readonly commit: string; readonly tag: string | null }): string {
+  const reference = pin.tag ?? pin.commit.slice(0, SHORT_COMMIT);
+  return lang === 'en' ? `Taken from proofline ${reference}` : `proofline ${reference} sürümünden alındı`;
+}
+
+const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+/** The plain text of a fragment of the transform's html: the tags removed, the entities read back. */
+function plainText(html: string): string {
+  return html.replace(/<[^>]*>/g, '').replace(/&(?:#x([0-9a-f]+)|#([0-9]+)|([a-z]+));/gi, (match: string, hex?: string, dec?: string, name?: string) => {
+    if (hex !== undefined || dec !== undefined) {
+      const code = hex !== undefined ? parseInt(hex, 16) : parseInt(dec as string, 10);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+    }
+    return ENTITIES[(name as string).toLowerCase()] ?? match;
+  });
+}
+
+function readJson(file: string, name: string): unknown {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    return fail(name, `cannot read as JSON (${(error as NodeJS.ErrnoException).code ?? (error as Error).message})`);
+  }
+}
+
+/**
+ * Reads the pin, the lock and the cache under `root` and builds every page and every Markdown copy. A document that cannot be read, a cache file that differs from the
+ * lock, a document without exactly one H1, a Turkish guide without a header or with a header that does not name an English guide of the lock, and one or more broken
+ * links stop it with an error that names the document.
+ */
+export function loadSyncedSite(root: string = process.cwd(), options: SyncedOptions = {}): SyncedSite {
+  const pinFile = join(root, 'sync', 'pin.json');
+  const lockFile = join(root, 'sync', 'lock.json');
+  const cacheRoot = join(root, '.cache', 'sync');
+  const pin = readJson(pinFile, 'sync/pin.json') as { commit: string; tag: string | null };
+  const lock = readJson(lockFile, 'sync/lock.json') as { commit: string; files: { path: string; role: string; blob: string }[] };
+  const problems = [...validatePin(pin), ...validateLock(lock)];
+  const mismatch = problems.length === 0 ? commitMismatch(pin, lock) : null;
+  if (mismatch !== null) problems.push(mismatch);
+  if (problems.length > 0) throw new Error(problems.map((problem: string) => `synced: ${problem}`).join('\n'));
+
+  const warn = options.warn ?? warnLine;
+  const map = loadLinkMap(pinFile, lockFile, cacheRoot, options.warn === undefined ? {} : { warn: options.warn });
+  const folder = join(cacheRoot, pin.commit);
+  const files = lock.files.filter((file) => siteAddress(file.path) !== null).sort((a, b) => byText(siteAddress(a.path) as string, siteAddress(b.path) as string));
+  const blobOf = new Map(files.map((file) => [file.path, file.blob]));
+  const guides = new Set(files.map((file) => file.path).filter((path) => ENGLISH_GUIDE.test(path)));
+
+  const built = files.map((file) => {
+    const path = file.path;
+    const address = siteAddress(path) as string;
+    const bytes = readFileSync(join(folder, ...path.split('/')));
+    if (blobId(bytes) !== file.blob) fail(path, 'the cached file differs from sync/lock.json (run node scripts/sync.mjs fetch)');
+    const text = bytes.toString('utf8');
+    const page = transformDocument(path, text, { rewrite: map.rewrite });
+    const copy = markdownCopy(path, text, map.rewrite);
+    const h1s = page.headings.filter((heading: { depth: number }) => heading.depth === 1);
+    if (h1s.length !== 1) fail(`${address} (${path})`, `expected one H1, found ${h1s.length}`);
+    const close = page.html.indexOf('</h1>');
+    if (!page.html.startsWith('<h1') || close === -1) fail(`${address} (${path})`, 'the document does not start with its H1');
+    const split = close + '</h1>'.length;
+    const head = page.html.slice(0, split);
+    const body = page.html.slice(split);
+    const lang = langOf(address);
+
+    let skill: SyncedEntry['skill'] = null;
+    let lead: string;
+    if (SKILL.test(path)) {
+      const description = page.frontmatter.description;
+      if (typeof description !== 'string' || description.trim() === '') fail(`${address} (${path})`, 'the skill has no frontmatter description');
+      skill = { name: path.split('/')[1] as string, description: (description as string).replace(/\s+/g, ' ').trim() };
+      lead = description as string;
+    } else {
+      const paragraph = /<p>([\s\S]*?)<\/p>/.exec(body);
+      if (paragraph === null) fail(`${address} (${path})`, 'the document has no paragraph for the description');
+      lead = plainText((paragraph as RegExpExecArray)[1] as string);
+    }
+
+    let from: { source: string; blob: string } | null = null;
+    if (lang === 'tr') {
+      if (page.translatedFrom === null) fail(`${address} (${path})`, 'no translated-from header');
+      from = page.translatedFrom;
+      if (!guides.has(from.source)) fail(`${address} (${path})`, `translated-from names ${from.source}, which is not an English guide of the lock`);
+    }
+    return { path, address, markdownAddress: `${address.slice(0, -1)}.md`, lang, h1: h1s[0].text as string, lead, head, body, provenance: provenanceOf(lang, pin), copy, skill, from };
+  });
+  map.finish();
+
+  // The pairs and the stale notes: the English H1 of a note is read from the English entry, so the second pass comes after the first.
+  const h1Of = new Map(built.map((entry) => [entry.path, entry.h1]));
+  const pairs: Pair[] = [];
+  const notes = new Map<string, SyncedEntry['note']>();
+  for (const entry of built) {
+    if (entry.from === null) continue;
+    const english = siteAddress(entry.from.source) as string;
+    pairs.push({ en: english, tr: entry.address });
+    const stale = checkStale(entry.address, { kind: 'guide', recordedBlob: entry.from.blob, englishBlob: blobOf.get(entry.from.source) as string }, { warn });
+    if (stale) notes.set(entry.path, { href: english, h1: h1Of.get(entry.from.source) as string });
+  }
+  pairs.sort((a, b) => byText(a.en, b.en));
+  if (options.register !== false) registerGuidePairs(pairs);
+
+  const entries: SyncedEntry[] = built.map(({ from: _from, ...entry }) => ({ ...entry, note: notes.get(entry.path) ?? null }));
+  return { pin: { commit: pin.commit, tag: pin.tag }, entries, pairs };
+}
+
+let loaded: { root: string; site: SyncedSite } | null = null;
+
+/** The site of the working folder, read once per build: the first call also registers the guide pairs in the translation index. A folder without sync/lock.json (the fixture
+ *  sites of the other page tests hold a pin and a few cached files only) has no synced document; `npm run build` fetches against the lock first, so the real site cannot
+ *  reach this branch. */
+export function syncedSite(): SyncedSite {
+  const root = process.cwd();
+  if (loaded === null || loaded.root !== root) {
+    loaded = { root, site: existsSync(join(root, 'sync', 'lock.json')) ? loadSyncedSite(root) : { pin: { commit: '', tag: null }, entries: [], pairs: [] } };
+  }
+  return loaded.site;
+}
+
+/** The page addresses of the site, sorted: what the header and the sitemap add to the pages written for the site. */
+export function syncedAddresses(site: SyncedSite = syncedSite()): string[] {
+  return site.entries.map((entry) => entry.address);
+}
+
+/** The data of the skill catalogue (a later task reads it): one `{ name, description, address }` for each skill, sorted by name. */
+export function skillsIndex(site: SyncedSite = syncedSite()): { name: string; description: string; address: string }[] {
+  return site.entries
+    .flatMap((entry) => (entry.skill === null ? [] : [{ name: entry.skill.name, description: entry.skill.description, address: entry.address }]))
+    .sort((a, b) => byText(a.name, b.name));
+}

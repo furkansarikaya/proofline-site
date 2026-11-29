@@ -1,0 +1,21 @@
+---
+// The text column of a synced page (TASK-052, DESIGN-docs "Provenance"): the stale note of a Turkish guide (when its English guide changed), the H1, the provenance
+// sentence and the body, all from the transform's html. The shared layout Base.astro puts this in its one `main`; the docs layout is a later task.
+import StaleNotice from './StaleNotice.astro';
+import type { SyncedEntry } from '../lib/synced.ts';
+
+interface Props {
+  entry: SyncedEntry;
+}
+
+const { entry } = Astro.props;
+---
+
+<div class="wrap">
+  <article class="synced">
+    {entry.note && <StaleNotice href={entry.note.href} h1={entry.note.h1} />}
+    <Fragment set:html={entry.head} />
+    <p class="taken">{entry.provenance}</p>
+    <Fragment set:html={entry.body} />
+  </article>
+</div>

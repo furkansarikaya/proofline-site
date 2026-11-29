@@ -6,6 +6,7 @@ import '../styles/pipeline.css';
 import '../styles/home.css';
 import '../styles/get-started.css';
 import '../styles/contact.css';
+import '../styles/docs-synced.css';
 import Footer from '../components/marketing/Footer.astro';
 import Header from '../components/marketing/Header.astro';
 import { buildHead } from '../lib/meta.ts';
@@ -30,7 +31,8 @@ const head = buildHead({ page: path, lang, title, lead });
 const links = alternates(path);
 // The indexing switch (src/lib/indexing.ts) decides the robots meta, the canonical link and the verification metas.
 const canonical = canonicalFor(path);
-// The stale flag is kept for the notice of the Turkish guides (TASK-013); this layout only prints the build warning.
+// A page that passes `source` gets the build warning from here; the Turkish guides do not: src/lib/synced.ts checks them once and SyncedPage.astro places their note
+// above the H1 inside the one `main` slot, so this layout needs no note slot.
 if (source) checkStale(path, source);
 ---
 

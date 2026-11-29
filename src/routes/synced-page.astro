@@ -1,0 +1,19 @@
+---
+// The English synced pages (TASK-052): one page for each English document of the manifest. The route `/docs/[...path]` is injected by astro.config.mjs.
+import Base from '../layouts/Base.astro';
+import SyncedPage from '../components/SyncedPage.astro';
+import { syncedSite } from '../lib/synced.ts';
+
+export function getStaticPaths() {
+  const prefix = '/docs/';
+  return syncedSite().entries
+    .filter((entry) => entry.lang === 'en')
+    .map((entry) => ({ params: { path: entry.address.slice(prefix.length, -1) }, props: { entry } }));
+}
+
+const { entry } = Astro.props;
+---
+
+<Base path={entry.address} title={{ kind: 'synced', h1: entry.h1 }} lead={entry.lead}>
+  <SyncedPage entry={entry} />
+</Base>

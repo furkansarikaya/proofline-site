@@ -68,8 +68,9 @@ export function robotsTxt(state: Indexing = indexing): string {
   return `User-agent: *\nAllow: /\n\nSitemap: ${absoluteUrl('/sitemap.xml')}\n`;
 }
 
-/** Page addresses from `import.meta.glob` keys relative to `src/pages` (`./index.astro`, `./x/index.astro`, `./x.astro`): sorted, once each. */
-export function pageAddresses(files: readonly string[]): string[] {
+/** Page addresses from `import.meta.glob` keys relative to `src/pages` (`./index.astro`, `./x/index.astro`, `./x.astro`) and the addresses of the injected routes
+ *  (`dynamic`, the synced pages: their files are not in the glob): sorted, once each. A dynamic file inside the glob still throws. */
+export function pageAddresses(files: readonly string[], dynamic: readonly string[] = []): string[] {
   const out = new Set<string>();
   for (const file of files) {
     const segments = file.replace(/^\.\//, '').replace(/\.astro$/, '').split('/');
@@ -77,6 +78,10 @@ export function pageAddresses(files: readonly string[]): string[] {
     if (file.includes('[')) throw new Error(`sitemap: dynamic route ${file} needs its addresses listed`);
     if (segments[segments.length - 1] === 'index') segments.pop();
     out.add(segments.length === 0 ? '/' : `/${segments.join('/')}/`);
+  }
+  for (const address of dynamic) {
+    if (!address.startsWith('/') || !address.endsWith('/')) throw new Error(`sitemap: address "${address}" must start and end with "/"`);
+    out.add(address);
   }
   return [...out].sort();
 }

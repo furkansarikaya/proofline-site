@@ -640,11 +640,13 @@ it('not found: the header has brand, menu, GitHub link and theme button and no l
 
   // The header of the component: the language link is left out exactly for the address of the not-found page, and kept for every other address.
   assert.equal(fragment(components.header['/404.html'])('a#b-lang').length, 0, '/404.html: no language link');
-  for (const path of ['/', '/tr/', '/get-started/', '/tr/baslarken/', '/docs/', '/tr/docs/', '/404/', '/tr/404.html', '/x/404.html', '/other/']) {
+  for (const path of ['/', '/tr/', '/get-started/', '/tr/baslarken/', '/404/', '/tr/404.html', '/x/404.html', '/other/']) {
     const link = fragment(components.header[path])('a#b-lang');
     assert.equal(link.length, 1, `${path}: the language link is kept`);
     assert.equal(link.attr('href'), switcherTarget(path).href, `${path}: it goes to the other language`);
   }
+  // The docs homes are a later task (TASK-052): a page without a pair keeps its language link only when the target is built, and neither docs home is.
+  for (const path of ['/docs/', '/tr/docs/']) assert.equal(fragment(components.header[path])('a#b-lang').length, 0, `${path}: no language link while its target is not built`);
   for (const path of Object.keys(components.header)) {
     assert.equal(fragment(components.header[path])('header a.brand').length, 1, `${path}: the brand is there`);
     assert.equal(fragment(components.header[path])('button#b-theme').length, 1, `${path}: the theme button is there`);

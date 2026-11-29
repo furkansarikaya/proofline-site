@@ -1,0 +1,72 @@
+/* Synced pages (TASK-052): the text column, the provenance line and the note of a stale Turkish guide. docs/design/DESIGN-docs.md "Provenance (every page)" is the
+   source of the values; colours come from tokens.css only. The docs layout (tree, outline, code blocks) is a later task. */
+
+.synced {
+  max-width: 46rem;
+  padding: 48px 0 96px;
+  overflow-wrap: break-word;
+}
+
+.synced h1 {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+
+.synced h2 {
+  margin: 2.2em 0 0.6em;
+  padding-top: 18px;
+  border-top: 1px solid var(--rule);
+}
+
+.synced h3,
+.synced h4,
+.synced h5,
+.synced h6 {
+  margin: 1.8em 0 0.5em;
+  font-family: "Stack Sans Headline", "Stack Sans Text", system-ui, sans-serif;
+  font-weight: 400;
+}
+
+.synced pre {
+  margin: 1.2em 0;
+  padding: 14px;
+  background: var(--surface);
+  overflow-x: auto;
+  line-height: 1.7;
+}
+
+.synced table {
+  width: 100%;
+  margin: 1.2em 0;
+  border-collapse: collapse;
+  font-size: var(--step-small);
+  line-height: 1.5;
+}
+
+.synced th,
+.synced td {
+  padding: 8px 12px 8px 0;
+  border-top: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+/* The provenance sentence under the H1: --muted on --bg reads at 5.07 in light and 6.93 in dark (DESIGN-docs "Accessibility"). */
+.taken {
+  margin: 0 0 26px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* The note of a stale Turkish guide: a ground, a 2px bar on the left, ink text; a note, not an alert (no colour of a state, no icon, no button). */
+.stale {
+  margin: 0 0 26px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border-left: 2px solid var(--muted);
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.55;
+}

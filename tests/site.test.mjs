@@ -12,10 +12,13 @@ import { load } from 'cheerio';
 import YAML from 'yaml';
 import { startServer } from '../scripts/serve-dist.mjs';
 import { ENV_KEYS } from '../src/lib/indexing.ts';
+import { syncedRoutes } from '../src/lib/synced.ts';
 import { makeTempDir, removeTempDirs, sweepStale } from './temp-dirs.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(root, 'dist');
+// The synced pages (TASK-052): the html file of every route of the committed lock, so no count is typed here.
+const SYNCED = syncedRoutes(JSON.parse(readFileSync(join(root, 'sync', 'lock.json'), 'utf8'))).map((address) => `${address.slice(1)}index.html`);
 const PAGES = ['index.html', 'tr/index.html', '404.html', 'get-started/index.html', 'tr/baslarken/index.html', 'claude-code-and-codex/index.html', 'tr/claude-code-ve-codex/index.html', 'contact/index.html', 'tr/iletisim/index.html'];
 // The script rule (TASK-005, TASK-021, TASK-023, TASK-026): the two home pages hold the JSON-LD block and the controls script, the two get-started pages, the two Claude Code and Codex pages
 // and the two contact pages hold the controls script only (the header theme button needs it), named by address and never by a pattern; every other page holds no script.
@@ -290,14 +293,16 @@ describe('built site', () => {
     build = { status: r.status, stderr: r.stderr ?? '', output: `${r.stdout ?? ''}${r.stderr ?? ''}` };
   }, { timeout: 120000 });
 
-  it('build emits exactly index.html, tr/index.html and 404.html plus the get-started pages, the Claude Code and Codex pages and the contact pages', () => {
+  it('build emits exactly index.html, tr/index.html and 404.html plus the get-started pages, the Claude Code and Codex pages, the contact pages and the synced pages of the lock', () => {
     assert.equal(build.status, 0, `npm run build must exit 0: ${build.stderr.slice(-400)}`);
     const html = walk(dist).filter((f) => f.endsWith('.html'));
-    assert.deepEqual(html, ['404.html', 'claude-code-and-codex/index.html', 'contact/index.html', 'get-started/index.html', 'index.html', 'tr/baslarken/index.html', 'tr/claude-code-ve-codex/index.html', 'tr/iletisim/index.html', 'tr/index.html']);
+    assert.ok(SYNCED.length > 0, 'the lock holds synced pages');
+    assert.deepEqual(html, [...PAGES, ...SYNCED].sort());
     // The page list itself: a build without a contact page, or with a page that is not listed, is told apart from the list.
     assert.ok(html.includes('contact/index.html') && html.includes('tr/iletisim/index.html'), 'both contact pages are in the build');
     assert.notDeepEqual(html.filter((rel) => rel !== 'contact/index.html'), html, 'a build without the English contact page differs from the list');
     assert.notDeepEqual([...html, 'contact/other/index.html'].sort(), html, 'a build with a page that is not listed differs from the list');
+    assert.notDeepEqual(html.filter((rel) => rel !== SYNCED[0]), html, 'a build without a synced page of the lock differs from the list');
   });
 
   it('language roots link to each other and the 404 page holds both language blocks', () => {
@@ -496,7 +501,11 @@ describe('built site', () => {
     const PAIRED = ['index.html', 'tr/index.html', 'get-started/index.html', 'tr/baslarken/index.html', 'claude-code-and-codex/index.html', 'tr/claude-code-ve-codex/index.html', 'contact/index.html', 'tr/iletisim/index.html'];
     for (const rel of PAIRED) assert.equal(page(rel)('link[hreflang]').length, 3, `${rel} is paired, so it holds the three tags`);
     const files = walk(dist).filter((f) => f.endsWith('.html'));
-    assert.equal(files.length, PAIRED.length + 1, 'every built page but the 404 page is paired');
+    assert.equal(files.length, PAIRED.length + 1 + SYNCED.length, 'every built page but the 404 page and the synced pages is paired');
+    // The synced pages carry hreflang only where a Turkish header pairs them: the two English and the two Turkish guides (3 tags each), no other synced page.
+    const tagged = SYNCED.filter((rel) => page(rel)('link[hreflang]').length > 0);
+    assert.equal(tagged.length, 4, `exactly four synced pages are paired: ${tagged.join(', ')}`);
+    for (const rel of SYNCED) assert.equal(page(rel)('link[hreflang]').length, tagged.includes(rel) ? 3 : 0, `${rel}: three tags on a guide page, none on any other synced page`);
     for (const rel of files) {
       const expected = rel === 'tr/index.html' || rel.startsWith('tr/') ? 'tr' : 'en';
       assert.equal(page(rel)('html').attr('lang'), expected, `${rel} has lang ${expected}`);
