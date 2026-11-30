@@ -22,10 +22,12 @@ const SYNCED = syncedRoutes(JSON.parse(readFileSync(join(root, 'sync', 'lock.jso
 const PAGES = ['index.html', 'tr/index.html', '404.html', 'get-started/index.html', 'tr/baslarken/index.html', 'claude-code-and-codex/index.html', 'tr/claude-code-ve-codex/index.html', 'contact/index.html', 'tr/iletisim/index.html'];
 // The docs home pages and the catalogue (TASK-054): site-written pages on the docs layout, so each holds the docs script and nothing else, like a synced page.
 const DOCS_PAGES = ['docs/index.html', 'tr/docs/index.html', 'docs/skills/index.html'];
+// The trust pages (TASK-055): site pages in the menu, so each holds the controls script only, like the contact pages.
+const TRUST_PAGES = ['trust/index.html', 'tr/guven/index.html'];
 // The script rule (TASK-005, TASK-021, TASK-023, TASK-026): the two home pages hold the JSON-LD block and the controls script, the two get-started pages, the two Claude Code and Codex pages
 // and the two contact pages hold the controls script only (the header theme button needs it), named by address and never by a pattern; every other page holds no script.
 const HOMES = { 'index.html': 'en', 'tr/index.html': 'tr' };
-const CONTROLS_ONLY = new Set(['get-started/index.html', 'tr/baslarken/index.html', 'claude-code-and-codex/index.html', 'tr/claude-code-ve-codex/index.html', 'contact/index.html', 'tr/iletisim/index.html']);
+const CONTROLS_ONLY = new Set(['get-started/index.html', 'tr/baslarken/index.html', 'claude-code-and-codex/index.html', 'tr/claude-code-ve-codex/index.html', 'contact/index.html', 'tr/iletisim/index.html', ...TRUST_PAGES]);
 const ORIGIN = 'https://proofline.technology';
 const BRAND = {
   en: 'proofline: a deterministic engineering team for Claude Code and Codex',
@@ -219,10 +221,13 @@ async function runBrokenPipeDriver() {
   return { exit, leftovers: readdirSync(privateDir).filter((name) => name.startsWith('proofline-site-')) };
 }
 
+/** The clock of the sweep test, a fixed value in the past: the directories it ages are older than three hours against the clock of the file process that sweeps them. */
+const SWEEP_NOW = 1_700_000_000_000;
+
 /** Run a real test file with no test selected, in a private TMPDIR holding old and new prefixed directories; returns what is left in it. */
-async function runFileSweep(file) {
+async function runFileSweep(file, now = Date.now()) {
   const privateDir = makeTempDir('proofline-site-');
-  const old = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  const old = new Date(now - 3 * 60 * 60 * 1000);
   for (const name of ['proofline-site-stale', 'proofline-axe-stale', 'x-proofline-site-stale', 'x-proofline-axe-stale']) {
     mkdirSync(join(privateDir, name));
     utimesSync(join(privateDir, name), old, old);
@@ -310,7 +315,8 @@ describe('built site', () => {
     assert.equal(build.status, 0, `npm run build must exit 0: ${build.stderr.slice(-400)}`);
     const html = walk(dist).filter((f) => f.endsWith('.html'));
     assert.ok(SYNCED.length > 0, 'the lock holds synced pages');
-    assert.deepEqual(html, [...PAGES, ...DOCS_PAGES, ...SYNCED].sort());
+    assert.deepEqual(html, [...PAGES, ...TRUST_PAGES, ...DOCS_PAGES, ...SYNCED].sort());
+    assert.ok(html.includes('trust/index.html') && html.includes('tr/guven/index.html'), 'both trust pages are in the build');
     // The page list itself: a build without a contact page, or with a page that is not listed, is told apart from the list.
     assert.ok(html.includes('contact/index.html') && html.includes('tr/iletisim/index.html'), 'both contact pages are in the build');
     assert.notDeepEqual(html.filter((rel) => rel !== 'contact/index.html'), html, 'a build without the English contact page differs from the list');
@@ -378,15 +384,15 @@ describe('built site', () => {
     assert.equal(PAGES.length, signatures.length, 'every page of the list is read');
   });
 
-  it('home pages hold the JSON-LD block and the one controls script, the six get-started, agents and contact pages only the controls script and other pages no script', () => {
+  it('home pages hold the JSON-LD block and the one controls script, the eight get-started, agents, contact and trust pages only the controls script and other pages no script', () => {
     const built = walk(dist).filter((f) => f.endsWith('.html'));
     for (const rel of [...Object.keys(HOMES), ...CONTROLS_ONLY]) assert.ok(built.includes(rel), `${rel} is built`);
     for (const rel of built) assertScripts(rel, page(rel));
-    // The rule names exactly six pages by explicit path: of the built pages, exactly the two homes and these six load the controls script, no other page does.
+    // The rule names exactly eight pages by explicit path: of the built pages, exactly the two homes and these eight load the controls script, no other page does.
     const FOUR = ['get-started/index.html', 'tr/baslarken/index.html', 'claude-code-and-codex/index.html', 'tr/claude-code-ve-codex/index.html'];
-    const SIX = [...FOUR, 'contact/index.html', 'tr/iletisim/index.html'];
-    assert.deepEqual([...CONTROLS_ONLY].sort(), [...SIX].sort(), 'the rule names exactly the six pages');
-    assert.deepEqual(built.filter((rel) => page(rel)('script[src="/assets/controls.js"]').length > 0), [...SIX, ...Object.keys(HOMES)].sort(), 'only the homes and the six pages load the controls script');
+    const SIX = [...FOUR, 'contact/index.html', 'tr/iletisim/index.html', ...TRUST_PAGES];
+    assert.deepEqual([...CONTROLS_ONLY].sort(), [...SIX].sort(), 'the rule names exactly the eight pages');
+    assert.deepEqual(built.filter((rel) => page(rel)('script[src="/assets/controls.js"]').length > 0), [...SIX, ...Object.keys(HOMES)].sort(), 'only the homes and the eight pages load the controls script');
     // The rule itself, on probe pages: each broken rule fails naming the page, the two get-started addresses pass with the controls script only.
     const head = (inner, body = '') => load(`<html><head><meta charset="utf-8">${inner}</head><body><p>x</p>${body}</body></html>`);
     const CONTROLS = '<script src="/assets/controls.js"></script>';
@@ -511,7 +517,7 @@ describe('built site', () => {
 
   it('pages without a pair hold no hreflang and every html lang matches its address', () => {
     assert.equal(page('404.html')('link[hreflang]').length, 0, '404.html holds 0 hreflang tags');
-    const PAIRED = ['index.html', 'tr/index.html', 'get-started/index.html', 'tr/baslarken/index.html', 'claude-code-and-codex/index.html', 'tr/claude-code-ve-codex/index.html', 'contact/index.html', 'tr/iletisim/index.html', 'docs/index.html', 'tr/docs/index.html'];
+    const PAIRED = ['index.html', 'tr/index.html', 'get-started/index.html', 'tr/baslarken/index.html', 'claude-code-and-codex/index.html', 'tr/claude-code-ve-codex/index.html', 'contact/index.html', 'tr/iletisim/index.html', ...TRUST_PAGES, 'docs/index.html', 'tr/docs/index.html'];
     for (const rel of PAIRED) assert.equal(page(rel)('link[hreflang]').length, 3, `${rel} is paired, so it holds the three tags`);
     const files = walk(dist).filter((f) => f.endsWith('.html'));
     assert.equal(files.length, PAIRED.length + 1 + 1 + SYNCED.length, 'every built page but the 404 page, the catalogue and the synced pages is paired');
@@ -527,13 +533,13 @@ describe('built site', () => {
   });
 
   it('closed mode: robots meta on every page, Disallow in robots.txt, no sitemap', () => {
-    for (const rel of [...PAGES, ...DOCS_PAGES]) {
+    for (const rel of [...PAGES, ...TRUST_PAGES, ...DOCS_PAGES]) {
       const $ = page(rel);
       assert.ok($, `${rel} is built`);
       assert.equal($('meta[name="robots"]').length, 1, `${rel} has exactly one robots meta`);
       assert.equal($('meta[name="robots"]').attr('content'), 'noindex, nofollow');
     }
-    for (const rel of [...PAGES, ...DOCS_PAGES]) assert.equal(page(rel)('link[rel="canonical"]').length, 0, `${rel} holds no canonical link`);
+    for (const rel of [...PAGES, ...TRUST_PAGES, ...DOCS_PAGES]) assert.equal(page(rel)('link[rel="canonical"]').length, 0, `${rel} holds no canonical link`);
     const lines = read('dist/robots.txt').split('\n').map((l) => l.trim());
     assert.ok(lines.includes('Disallow: /'), 'dist/robots.txt holds Disallow: /');
     assert.deepEqual(lines.filter((l) => l !== ''), ['User-agent: *', 'Disallow: /'], 'dist/robots.txt holds exactly the two closed lines');
@@ -712,7 +718,7 @@ describe('temp directory hygiene', () => {
 
   for (const file of ['tests/site.test.mjs', 'tests/axe.mjs']) {
     it(`${file} sweeps old prefixed directories at the start of its run`, { timeout: 60000 }, async () => {
-      const result = await runFileSweep(file);
+      const result = await runFileSweep(file, SWEEP_NOW);
       assert.equal(result.exit, 0, 'the file runs to the end with no test selected');
       assert.deepEqual(result.left, ['proofline-site-fresh', 'x-proofline-axe-stale', 'x-proofline-site-stale'], 'only old directories whose name starts with a prefix are swept');
     });

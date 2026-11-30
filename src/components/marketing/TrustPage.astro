@@ -1,0 +1,53 @@
+---
+// The trust page body (GH-46): the H1 and lead, the enforced case (a sentence of the proof page in a framed quote), the version and the limits (the version sentence from the pin
+// facts, then the R-6 sentence of DESIGN-marketing through Limits.astro) and three link rows of the contact page. The case, the version, the figures date and the id of the
+// does-not-prove heading come from `trustFacts` (src/lib/trust.ts) and are never typed in a content file. The links to the docs pages carry `hreflang="en"` on both pages
+// (the target is English-only; on the Turkish page the link texts say so); no span of Turkish prose is marked `lang="en"` (AC-1). No stylesheet of its own is imported here (Base.astro bundles the sheets).
+import type { Lang } from '../../lib/meta.ts';
+import { SITE_REPO_URL } from '../../lib/nav.ts';
+import { readmeHref } from '../../lib/home.ts';
+import { LIMITS_PAGE, PROOF_PAGE, readTrustContent } from '../../lib/trust.ts';
+import type { TrustFacts } from '../../lib/trust.ts';
+import EnforcedCase from './EnforcedCase.astro';
+import Limits from './Limits.astro';
+
+interface Props {
+  lang: Lang;
+  /** The frontmatter of the language's content file. */
+  content: unknown;
+  facts: TrustFacts;
+}
+
+const { lang, content: raw, facts } = Astro.props;
+const content = readTrustContent(raw);
+const foreign = { hreflang: 'en' };
+const rows = [
+  { href: PROOF_PAGE, text: content.more.proof },
+  { href: `${PROOF_PAGE}#${facts.does_not_prove_id}`, text: content.more.dnp },
+  { href: LIMITS_PAGE, text: content.more.limits },
+];
+---
+
+<div class="wrap gs">
+  <div class="grid">
+    <div class="gs-col">
+      <h1 class="gs-h1">{content.title}</h1>
+      <p class="gs-lead">{content.lead}</p>
+      <section class="gs-part">
+        <h2 class="gs-h2">{content.case.heading}</h2>
+        <EnforcedCase intro={content.case.intro} quote={facts.case_sentence} source={{ href: PROOF_PAGE, text: content.case.link }} />
+      </section>
+      <section class="gs-part trust-limits">
+        <h2 class="gs-h2">{content.limits.heading}</h2>
+        <p class="gs-p trust-version">{content.version.before}{facts.version}{content.version.middle}<time datetime={facts.figures_date}>{facts.figures_date}</time>{content.version.after}</p>
+        <Limits parts={{ before: content.limits.before, middle: content.limits.middle, after: content.limits.after }} site={{ href: SITE_REPO_URL, text: content.limits.site }} readme={{ href: readmeHref(facts.commit), text: content.limits.readme }} />
+      </section>
+      <section class="gs-part">
+        <h2 class="gs-h2">{content.more.heading}</h2>
+        <ul class="ct-links">
+          {rows.map((row) => <li class="ct-row"><a class="ct-link" href={row.href} {...foreign}><span>{row.text}</span></a></li>)}
+        </ul>
+      </section>
+    </div>
+  </div>
+</div>

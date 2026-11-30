@@ -1,0 +1,22 @@
+---
+// The enforced case of the trust pages (GH-46): one line that introduces it, the sentence of the proof page in a framed quote, unedited, and the link to the proof page under it.
+// The sentence is read by src/lib/trust.ts and passed in; it is marked `lang="en"` on both pages (DESIGN-marketing R-5). The intro line and the link text are plain text: no span
+// inside them is marked `lang="en"`. The frame is src/styles/trust.css (bundled by Base.astro, so this file imports no stylesheet).
+
+interface Props {
+  intro: string;
+  /** The sentence of the proof page, as `trustFacts` returns it. */
+  quote: string;
+  source: { href: string; text: string };
+}
+
+const { intro, quote, source } = Astro.props;
+---
+
+<div class="trust-case">
+  <p class="trust-case-intro">{intro}</p>
+  <figure class="trust-case-fig">
+    <blockquote class="trust-case-quote" lang="en" cite={source.href}><p>{quote}</p></blockquote>
+    <figcaption class="trust-case-src"><a href={source.href} hreflang="en"><span>{source.text}</span></a></figcaption>
+  </figure>
+</div>

@@ -55,12 +55,12 @@ const FOOTER = {
 };
 /** The header menu of each language, in order, with the new entry last (ADR 0010, DESIGN-marketing.md "Contact page"). */
 const MENU_HREFS = {
-  en: ['/', '/get-started/', '/docs/', '/claude-code-and-codex/', '/contact/'],
-  tr: ['/tr/', '/tr/baslarken/', '/tr/docs/', '/tr/claude-code-ve-codex/', '/tr/iletisim/'],
+  en: ['/', '/get-started/', '/docs/', '/trust/', '/claude-code-and-codex/', '/contact/'],
+  tr: ['/tr/', '/tr/baslarken/', '/tr/docs/', '/tr/guven/', '/tr/claude-code-ve-codex/', '/tr/iletisim/'],
 };
 const MENU_LABELS = {
-  en: ['Home', 'Get started', 'Docs', 'Claude Code + Codex', 'Contact'],
-  tr: ['Ana sayfa', 'Başlarken', 'Belgeler', 'Claude Code ve Codex', 'İletişim'],
+  en: ['Home', 'Get started', 'Docs', 'Trust', 'Claude Code + Codex', 'Contact'],
+  tr: ['Ana sayfa', 'Başlarken', 'Belgeler', 'Güven', 'Claude Code ve Codex', 'İletişim'],
 };
 /** The pages the menu rule is read on: the four site pages in both languages and the not-found page; every other built page is read as well. */
 const MENU_PAGES = ['index.html', 'tr/index.html', 'get-started/index.html', 'tr/baslarken/index.html', 'claude-code-and-codex/index.html', 'tr/claude-code-ve-codex/index.html', 'contact/index.html', 'tr/iletisim/index.html', '404.html'];
@@ -1774,7 +1774,7 @@ it('contact: the last menu item is Contact on every built page in its language a
     const $ = load(allHtml[rel]);
     assert.deepEqual(menuProblems(menuOf($), lang), [], `${rel}: the menu`);
     assert.equal($('header nav a').last().attr('href'), lang === 'tr' ? '/tr/iletisim/' : '/contact/', `${rel}: Contact is the last item`);
-    assert.equal($('header nav a').length, 5, `${rel}: five entries`);
+    assert.equal($('header nav a').length, 6, `${rel}: six entries`);
     // The entry is a plain item of the menu: the header controls follow it, in the order brand, menu, GitHub, language, theme.
     const controls = $('header a[href], header button').toArray().map((el) => el.attribs.id ?? el.attribs.class ?? 'menu');
     // A synced page without a Turkish pair (TASK-052) prints its language link when the target is built; the Turkish docs home is built (TASK-054), so every docs page prints it.
@@ -1801,20 +1801,20 @@ it('contact: the last menu item is Contact on every built page in its language a
     assert.equal(menu(lang, [...everything].reverse()).at(-1).href, MENU_HREFS[lang].at(-1), `${lang}: Contact stays last whatever the order of the pairs`);
     assert.deepEqual(menu(lang, everything).map((entry) => entry.label).slice(0, 5), lang === 'en' ? ['Home', 'Get started', 'Docs', 'Trust', 'Claude Code + Codex'] : ['Ana sayfa', 'Başlarken', 'Belgeler', 'Güven', 'Claude Code ve Codex'], `${lang}: the five older entries keep their order`);
     // Without its pair the entry is not listed: registration is existence.
-    assert.deepEqual(menu(lang, PAIRS.filter((pair) => pair.en !== '/contact/')).map((entry) => entry.href), MENU_HREFS[lang].slice(0, 4), `${lang}: no pair, no Contact entry`);
+    assert.deepEqual(menu(lang, PAIRS.filter((pair) => pair.en !== '/contact/')).map((entry) => entry.href), MENU_HREFS[lang].slice(0, 5), `${lang}: no pair, no Contact entry`);
   }
   // The rule itself: each broken menu is found.
   const good = menuOf(page('en'));
   assert.deepEqual(menuProblems(good, 'en'), []);
   const broken = {
-    'Contact first': [good[3], ...good.slice(0, 3)],
-    'Contact before the last entry': [good[0], good[1], good[3], good[2]],
-    'the entry missing': good.slice(0, 3),
-    'the entry twice': [...good, good[3]],
-    'the older items out of order': [good[1], good[0], good[2], good[3]],
-    'a wrong label': [...good.slice(0, 3), { href: '/contact/', label: 'Contact us' }],
-    'a wrong address': [...good.slice(0, 3), { href: '/contact', label: 'Contact' }],
-    'the Turkish entry on the English menu': [...good.slice(0, 3), { href: '/tr/iletisim/', label: 'İletişim' }],
+    'Contact first': [good[5], ...good.slice(0, 5)],
+    'Contact before the last entry': [...good.slice(0, 4), good[5], good[4]],
+    'the entry missing': good.slice(0, 5),
+    'the entry twice': [...good, good[5]],
+    'the older items out of order': [good[1], good[0], ...good.slice(2)],
+    'a wrong label': [...good.slice(0, 5), { href: '/contact/', label: 'Contact us' }],
+    'a wrong address': [...good.slice(0, 5), { href: '/contact', label: 'Contact' }],
+    'the Turkish entry on the English menu': [...good.slice(0, 5), { href: '/tr/iletisim/', label: 'İletişim' }],
   };
   for (const [what, items] of Object.entries(broken)) assert.ok(menuProblems(items, 'en').length > 0, `${what} is found`);
   assert.ok(menuProblems(menuOf(page('tr')), 'en').length > 0, 'the Turkish menu is not the English one');
@@ -1824,7 +1824,7 @@ it('contact: the last menu item is Contact on every built page in its language a
     for (const width of VIEWPORTS) {
       const at = header[width];
       assert.ok(at.scrollWidth <= at.clientWidth, `${address} at ${width} px: the page does not scroll sideways (${at.scrollWidth} > ${at.clientWidth})`);
-      assert.equal(at.links.length, 5, `${address} at ${width} px: five menu links`);
+      assert.equal(at.links.length, 6, `${address} at ${width} px: six menu links`);
       for (const link of at.links) assert.ok(link.left >= 0 && link.right <= at.clientWidth, `${address} at ${width} px: a menu link lies inside the window`);
       if (width < 821) continue;
       assert.equal(new Set(at.links.map((link) => Math.round(link.top))).size, 1, `${address} at ${width} px: the menu is one row`);

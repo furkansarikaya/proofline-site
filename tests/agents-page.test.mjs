@@ -56,7 +56,9 @@ const FIXTURE_ROOT_FILES = { readme: 'tests/fixtures/launch/README.pin.md', proo
 const CONTENT_FILE = { en: 'src/content/pages/en/claude-code-and-codex.md', tr: 'src/content/pages/tr/claude-code-ve-codex.md' };
 const PAGE_FILE = { en: 'src/pages/claude-code-and-codex/index.astro', tr: 'src/pages/tr/claude-code-ve-codex/index.astro' };
 const COMPONENT = 'src/components/marketing/AgentsPage.astro';
-const OTHER_DATES = '(real use, 2026-11-01 to 02)';
+// The record the trust pages quote (TASK-055): the A293 sentence that src/lib/trust.ts looks for in docs/proof.md.
+const TRUST_CASE_RECORD = '- **A293 (review and security roles never push):** four security rounds found bypasses. The result is stated as a tripwire for honest mistakes, not a boundary against a determined agent; the real boundaries are named (branch protection and the git pre-push hook).';
+const OTHER_DATES ='(real use, 2026-11-01 to 02)';
 
 const squash = (text) => text.replace(/\s+/g, ' ').trim();
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
@@ -96,6 +98,8 @@ function fixtureRoot({ readmeWithout = null, readmeReplace = null, english = nul
   for (const [key, rel] of [['readme', 'README.md'], ['proof', 'docs/proof.md'], ['workflow', 'docs/concepts/workflow.md']]) {
     mkdirSync(dirname(join(cache, rel)), { recursive: true });
     let text = read(FIXTURE_ROOT_FILES[key]);
+    // The trust pages (TASK-055) read the A293 case sentence of the same proof page in the same build; the shared fixture has none, so the cached copy gets it as a record of its own.
+    if (key === 'proof') text = `${text.trimEnd()}\n\n## The records\n\n${TRUST_CASE_RECORD}\n`;
     if (key === 'readme' && readmeWithout !== null) text = text.split('\n').filter((line) => !line.includes(readmeWithout)).join('\n');
     if (key === 'readme' && readmeReplace !== null) {
       assert.ok(text.includes(readmeReplace[0]), `the fixture README holds "${readmeReplace[0]}"`);
@@ -796,15 +800,15 @@ it('agents page: the Turkish page is Turkish prose with English only in command 
     assert.deepEqual($('h2').toArray().map((el) => squash($(el).text())), HEADINGS.tr, `${label}: the headings`);
     // The interface text is Turkish: the menu words, the language link and the skip of the layout carry the Turkish words.
     const menuWords = (copy) => copy('header nav a').toArray().map((a) => squash(copy(a).text()));
-    assert.deepEqual(menuWords($), ['Ana sayfa', 'Başlarken', 'Belgeler', 'Claude Code ve Codex', 'İletişim'], `${label}: the menu is Turkish`);
+    assert.deepEqual(menuWords($), ['Ana sayfa', 'Başlarken', 'Belgeler', 'Güven', 'Claude Code ve Codex', 'İletişim'], `${label}: the menu is Turkish`);
     // The rule itself (TASK-026): the old three-label menu, a menu without the Contact entry and a menu with Contact first are not the menu of the page.
     const withoutContact = load($.html());
     withoutContact('header nav li').last().remove();
-    assert.deepEqual(menuWords(withoutContact), ['Ana sayfa', 'Başlarken', 'Belgeler', 'Claude Code ve Codex'], `${label}: the old three-label menu is what the page would show without the entry`);
-    assert.notDeepEqual(menuWords(withoutContact), ['Ana sayfa', 'Başlarken', 'Belgeler', 'Claude Code ve Codex', 'İletişim'], `${label}: a header without the Contact entry is found`);
+    assert.deepEqual(menuWords(withoutContact), ['Ana sayfa', 'Başlarken', 'Belgeler', 'Güven', 'Claude Code ve Codex'], `${label}: the old menu is what the page would show without the entry`);
+    assert.notDeepEqual(menuWords(withoutContact), ['Ana sayfa', 'Başlarken', 'Belgeler', 'Güven', 'Claude Code ve Codex', 'İletişim'], `${label}: a header without the Contact entry is found`);
     const contactFirst = load($.html());
     contactFirst('header nav li').first().before(contactFirst('header nav li').last());
-    assert.notDeepEqual(menuWords(contactFirst), ['Ana sayfa', 'Başlarken', 'Belgeler', 'Claude Code ve Codex', 'İletişim'], `${label}: a header with Contact first is found`);
+    assert.notDeepEqual(menuWords(contactFirst), ['Ana sayfa', 'Başlarken', 'Belgeler', 'Güven', 'Claude Code ve Codex', 'İletişim'], `${label}: a header with Contact first is found`);
   }
   // The Turkish page is not the English text with Turkish headings.
   const en = frontmatterOf('en');
@@ -1163,14 +1167,14 @@ it('agents page: every prop of both page files is passed and observed', async ()
 
 it('agents page: the command blocks and the limit use the existing classes and the page links no stylesheet of its own', () => {
   const styles = readdirSync(join(root, 'src', 'styles')).sort();
-  const KNOWN_SHEETS = ['base.css', 'components.css', 'contact.css', 'docs-synced.css', 'docs.css', 'get-started.css', 'home.css', 'pipeline.css', 'tokens.css'];
-  assert.deepEqual(styles, KNOWN_SHEETS, 'src/styles holds the known files (contact.css since TASK-026, docs-synced.css since TASK-052, docs.css since TASK-053) and no agents.css');
+  const KNOWN_SHEETS = ['base.css', 'components.css', 'contact.css', 'docs-synced.css', 'docs.css', 'get-started.css', 'home.css', 'pipeline.css', 'tokens.css', 'trust.css'];
+  assert.deepEqual(styles, KNOWN_SHEETS, 'src/styles holds the known files (contact.css since TASK-026, docs-synced.css since TASK-052, docs.css since TASK-053, trust.css since TASK-055) and no agents.css');
   // The rule itself: the old six-sheet list and a folder with a sheet of the agents page are not the known list.
   assert.notDeepEqual(['base.css', 'components.css', 'get-started.css', 'home.css', 'pipeline.css', 'tokens.css'], KNOWN_SHEETS, 'the old six-sheet list is told apart');
   assert.notDeepEqual([...KNOWN_SHEETS, 'agents.css'].sort(), KNOWN_SHEETS, 'a sheet of the agents page is told apart');
   assert.equal(existsSync(join(root, 'src', 'styles', 'agents.css')), false, 'no agents.css file');
   const layout = read('src/layouts/Base.astro');
-  const KNOWN_IMPORTS = ['tokens', 'base', 'components', 'pipeline', 'home', 'get-started', 'contact', 'docs-synced', 'docs'].map((name) => `import '../styles/${name}.css';`);
+  const KNOWN_IMPORTS = ['tokens', 'base', 'components', 'pipeline', 'home', 'get-started', 'contact', 'trust', 'docs-synced', 'docs'].map((name) => `import '../styles/${name}.css';`);
   assert.deepEqual(layout.match(/^import '[^']+\.css';$/gm), KNOWN_IMPORTS, 'Base.astro imports the known sheets (docs-synced.css since TASK-052, docs.css last since TASK-053) and no new one');
   // The rule itself: the old six imports, contact.css before get-started.css and an extra sheet are not the known list.
   assert.notDeepEqual(KNOWN_IMPORTS.slice(0, 6), KNOWN_IMPORTS, 'the old six-import list is told apart');

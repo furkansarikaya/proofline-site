@@ -1,0 +1,52 @@
+/* Trust pages (GH-46). Imported by src/layouts/Base.astro after contact.css, so the build keeps one stylesheet. Class prefix trust-.
+   The pages use the reading column of get-started.css (gs, gs-col, gs-h1, gs-lead, gs-part, gs-h2, gs-p), the limits rule of home.css (home-limits) and the link rows of contact.css (ct-links,
+   ct-row, ct-link). This file only frames the quoted case and sets the two margins of the limits part. The column rule of get-started.css already holds from 821px and full width below, so no media
+   query is needed. Colours only through tokens, no gradient, no radius, no shadow, no inline style, no animation. */
+
+.trust-case-intro {
+  margin: 0 0 12px;
+}
+
+.trust-case-fig {
+  margin: 0;
+}
+
+/* The quote: the sentence of the proof page, in a 1px --rule frame on the frame background (the reply frame of the home page). It wraps at any width, so nothing scrolls sideways from 320px. */
+.trust-case-quote {
+  margin: 0;
+  padding: 20px 22px;
+  border: 1px solid var(--rule);
+  background: var(--frame);
+  color: var(--ink);
+  font-size: var(--step-body);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  max-width: 33em;
+}
+
+.trust-case-quote p {
+  margin: 0;
+}
+
+/* The source link under the quote: the 44px target of the page. The text of a flex link sits in one inner span (here and in the link rows), so the text of the link stays one flex item. */
+.trust-case-src {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: var(--step-small);
+}
+
+.trust-case-src a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+/* The version sentence sits right above the limits sentence; the 56px top margin of the home page is too much here. */
+.trust-version {
+  margin: 0 0 14px;
+}
+
+.trust-limits .home-limits {
+  margin-top: 20px;
+}

@@ -1,0 +1,14 @@
+---
+import Base from '../../../layouts/Base.astro';
+import TrustPage from '../../../components/marketing/TrustPage.astro';
+import { frontmatter } from '../../../content/pages/tr/guven.md';
+import { readTrustContent, trustFacts } from '../../../lib/trust.ts';
+
+// The facts are read at build time; a missing fact fails the build naming this page and the pattern (src/lib/trust.ts).
+const facts = trustFacts('/tr/guven/');
+const content = readTrustContent(frontmatter, 'tr');
+---
+
+<Base path="/tr/guven/" title={{ kind: 'site', text: content.title }} lead={content.lead} source={{ kind: 'site', translatedFrom: frontmatter.translatedFrom }}>
+  <TrustPage lang="tr" content={content} facts={facts} />
+</Base>

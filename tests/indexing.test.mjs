@@ -15,8 +15,8 @@ import { alternates, index } from '../src/lib/translations.ts';
 import { syncedRoutes, syncedSite } from '../src/lib/synced.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-// The built pages: the twelve site pages (the nine of the pairs and the 404 page, and the docs home pages and the catalogue of TASK-054) and the synced pages of the committed lock (TASK-052), so no count is typed here.
-const SITE_HTML = ['404.html', 'claude-code-and-codex/index.html', 'contact/index.html', 'docs/index.html', 'docs/skills/index.html', 'get-started/index.html', 'index.html', 'tr/baslarken/index.html', 'tr/claude-code-ve-codex/index.html', 'tr/docs/index.html', 'tr/iletisim/index.html', 'tr/index.html'];
+// The built pages: the fourteen site pages (the eleven of the pairs and the 404 page, and the docs home pages and the catalogue of TASK-054) and the synced pages of the committed lock (TASK-052), so no count is typed here.
+const SITE_HTML = ['404.html', 'claude-code-and-codex/index.html', 'contact/index.html', 'docs/index.html', 'docs/skills/index.html', 'get-started/index.html', 'index.html', 'tr/baslarken/index.html', 'tr/claude-code-ve-codex/index.html', 'tr/docs/index.html', 'tr/guven/index.html', 'tr/iletisim/index.html', 'tr/index.html', 'trust/index.html'];
 const SYNCED = syncedRoutes(JSON.parse(readFileSync(join(root, 'sync', 'lock.json'), 'utf8'))).map((address) => `${address.slice(1)}index.html`);
 const BUILT_HTML = [...SITE_HTML, ...SYNCED].sort();
 
@@ -467,7 +467,7 @@ describe('variant builds', () => {
       }
       assert.deepEqual(byAddress.get(address), head, `${rel}: the sitemap alternates equal the head alternates`);
     }
-    for (const address of [`${ORIGIN}/`, `${ORIGIN}/tr/`, `${ORIGIN}/get-started/`, `${ORIGIN}/tr/baslarken/`, `${ORIGIN}/claude-code-and-codex/`, `${ORIGIN}/tr/claude-code-ve-codex/`, `${ORIGIN}/contact/`, `${ORIGIN}/tr/iletisim/`]) {
+    for (const address of [`${ORIGIN}/`, `${ORIGIN}/tr/`, `${ORIGIN}/get-started/`, `${ORIGIN}/tr/baslarken/`, `${ORIGIN}/trust/`, `${ORIGIN}/tr/guven/`, `${ORIGIN}/claude-code-and-codex/`, `${ORIGIN}/tr/claude-code-ve-codex/`, `${ORIGIN}/contact/`, `${ORIGIN}/tr/iletisim/`]) {
       assert.deepEqual(byAddress.get(address).map((l) => l.hreflang), ['en', 'tr', 'x-default'], `${address} lists en, tr and x-default`);
     }
     assert.deepEqual(byAddress.get(`${ORIGIN}/`), byAddress.get(`${ORIGIN}/tr/`), 'the pair lists the same three');
@@ -478,15 +478,17 @@ describe('variant builds', () => {
     assert.deepEqual(byAddress.get(`${ORIGIN}/contact/`), byAddress.get(`${ORIGIN}/tr/iletisim/`), 'the contact pair lists the same three');
     assert.deepEqual(byAddress.get(`${ORIGIN}/contact/`).map((l) => l.href), [`${ORIGIN}/contact/`, `${ORIGIN}/tr/iletisim/`, `${ORIGIN}/contact/`], 'the contact pair points at its two pages, with x-default on the English one');
     assert.notDeepEqual(byAddress.get(`${ORIGIN}/contact/`), byAddress.get(`${ORIGIN}/get-started/`), 'the contact entry is not the get-started entry');
-    // the pages with alternates are the ten pages of the five site pairs (the docs pair of TASK-054 is the fifth) and the four guide pages (the pairs come from the Turkish headers)
+    // the pages with alternates are the twelve pages of the six site pairs (the docs pair of TASK-054 and the trust pair of TASK-055 are among them) and the four guide pages (the pairs come from the Turkish headers)
     const guidePages = syncedSite().pairs.flatMap((pair) => [`${ORIGIN}${pair.en}`, `${ORIGIN}${pair.tr}`]);
     assert.equal(guidePages.length, 4, 'two guide pairs');
     assert.deepEqual([...byAddress.entries()].filter(([, links]) => links.length > 0).map(([loc]) => loc).sort(),
-      [`${ORIGIN}/`, `${ORIGIN}/claude-code-and-codex/`, `${ORIGIN}/contact/`, `${ORIGIN}/docs/`, `${ORIGIN}/get-started/`, `${ORIGIN}/tr/`, `${ORIGIN}/tr/baslarken/`, `${ORIGIN}/tr/claude-code-ve-codex/`, `${ORIGIN}/tr/docs/`, `${ORIGIN}/tr/iletisim/`, ...guidePages].sort(),
-      'the sitemap lists alternates for exactly the ten pages of the five pairs and the four guide pages');
+      [`${ORIGIN}/`, `${ORIGIN}/claude-code-and-codex/`, `${ORIGIN}/contact/`, `${ORIGIN}/docs/`, `${ORIGIN}/get-started/`, `${ORIGIN}/tr/`, `${ORIGIN}/tr/baslarken/`, `${ORIGIN}/tr/claude-code-ve-codex/`, `${ORIGIN}/tr/docs/`, `${ORIGIN}/tr/guven/`, `${ORIGIN}/tr/iletisim/`, `${ORIGIN}/trust/`, ...guidePages].sort(),
+      'the sitemap lists alternates for exactly the twelve pages of the six pairs and the four guide pages');
     assert.deepEqual(byAddress.get(`${ORIGIN}/docs/`).map((l) => [l.hreflang, l.href]), [['en', `${ORIGIN}/docs/`], ['tr', `${ORIGIN}/tr/docs/`], ['x-default', `${ORIGIN}/docs/`]], 'the docs pair points at its two pages, with x-default on the English one');
     assert.deepEqual(byAddress.get(`${ORIGIN}/docs/`), byAddress.get(`${ORIGIN}/tr/docs/`), 'the docs pair lists the same three');
     assert.deepEqual(guidePages.map((loc) => byAddress.get(loc).map((l) => l.hreflang)), guidePages.map(() => ['en', 'tr', 'x-default']), 'the guide pages list en, tr and x-default');
+    assert.deepEqual(byAddress.get(`${ORIGIN}/trust/`), byAddress.get(`${ORIGIN}/tr/guven/`), 'the trust pair lists the same three');
+    assert.deepEqual(byAddress.get(`${ORIGIN}/trust/`).map((l) => l.href), [`${ORIGIN}/trust/`, `${ORIGIN}/tr/guven/`, `${ORIGIN}/trust/`], 'the trust pair points at its two pages, with x-default on the English one');
     assert.equal(byAddress.has(`${ORIGIN}/tr/iletisim/`) && byAddress.has(`${ORIGIN}/contact/`), true, 'a sitemap without one of the contact pages would not list the pair');
     // a page with no pair has none, in the index and in a sitemap entry built for it
     assert.deepEqual(alternates('/solo/'), []);
