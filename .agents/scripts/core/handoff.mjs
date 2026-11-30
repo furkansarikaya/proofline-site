@@ -20,7 +20,7 @@ import { approvedMeasureTargets, evidenceRepairCovers } from './evidencerepair.m
 import { planTestsWithoutDurationOf } from './testreview.mjs';
 import { ensurePlanningWindow } from './planningattest.mjs';
 import { settleSpecialists } from './specialists.mjs';
-import { fixRoundsUsed, gateStatus, maxFixRounds, testReviewCap, testReviewCapReason, testReviewClock, testReviewMinutesCap, testReviewRounds, patchManifest, reopenedFindings, requiredGates, taskPatchFingerprint, verifyLifecycleGates, verifyMutationOwnership, verifyRequiredGates } from './gates.mjs';
+import { fixRoundsUsed, gateLatestFile, gateStatus, maxFixRounds, notMutatedFinding, testReviewCap, testReviewCapReason, testReviewClock, testReviewMinutesCap, testReviewRounds, patchManifest, reopenedFindings, requiredGates, taskPatchFingerprint, verifyLifecycleGates, verifyMutationOwnership, verifyRequiredGates } from './gates.mjs';
 import { git } from './git.mjs';
 import { languageFailText, languageScanFiles } from './language.mjs';
 import { ledgerAppend, verifySeal } from './ledger.mjs';
@@ -248,9 +248,12 @@ function testReviewCapStop(ctx, id, dir) {
   const cap = testReviewCap(ctx, dir); const mcap = testReviewMinutesCap(ctx, dir);
   const mins = Math.floor(testReviewClock(ctx, dir, t).seconds / 60);
   const key = why === 'rounds' ? `rounds=${used}` : `minutes=${mcap} rounds=${used}`;
-  const state = why === 'rounds' ? `after ${used} rounds (cap ${cap})` : `after ${mins} minutes since the first test review dispatch of this loop (cap ${mcap} minutes; ${used} of ${cap} rounds)`;
+  const state = why === 'rounds' ? `after ${used} rounds (cap ${cap})` : `after ${mins} minutes of mutant work in the tests reviewer's own dispatches of this loop (cap ${mcap} minutes; ${used} of ${cap} rounds)`;
+  // A402: the not-mutated row of the latest REVIEW_TESTS record (criteria the time cap left without a claim mutant) is accepted with ONE waiver of that row
+  const nm = notMutatedFinding(ctx, gateLatestFile(ctx, dir, 'REVIEW_TESTS', '-'));
+  const accept = nm === null ? '' : `; (d) accept the criteria left without a claim mutant (${nm.text}) once, by approving the waiver of ${nm.id} (they are recorded as not mutated, accepted by the user; a survivor, a claim killed only by an error, SECURITY and SECRETS are not covered)`;
   if (!ledgerRows(ctx, dir, 'test-review-cap').some((r) => r.detail === key)) {
-    askQuestion(ctx, id, `QUESTIONS:\n1. test review cap reached: REVIEW_TESTS still fails ${state}. What now?\n   options: (a) continue with a larger cap (amend PLAN ## Test review budget ${why === 'rounds' ? 'rounds' : 'minutes'}, one scope approval); (b) accept the residual survivors in writing, naming each mutant (a waiver of those specific mutants; SECURITY and SECRETS are never waived); (c) stop the run\n   recommended: none (the user decides)\n`);
+    askQuestion(ctx, id, `QUESTIONS:\n1. test review cap reached: REVIEW_TESTS still fails ${state}. What now?\n   options: (a) continue with a larger cap (amend PLAN ## Test review budget ${why === 'rounds' ? 'rounds' : 'minutes'}, one scope approval); (b) accept the residual survivors in writing, naming each mutant (a waiver of those specific mutants; SECURITY and SECRETS are never waived); (c) stop the run${accept}\n   recommended: none (the user decides)\n`);
     ledgerAppend(dir, ctx.role, 'test-review-cap', '-', '-', key);
     ctx.forget('file:');
   }
@@ -297,7 +300,7 @@ function testMeasureAtImplemented(ctx, id, patch) {
     // A343: a name that appears in none of the task's changed files is not a test title: the plan wording is probably wrong, and re-recording GREEN cannot help
     const texts = patchManifest(ctx, runDir(ctx, id)).map((l) => l.slice(0, l.indexOf('|'))).filter((p) => p !== '').map((p) => asciiLower(fileText(ctx, `${ctx.root}/${p}`) ?? ''));
     const absent = lacking.filter((n) => !texts.some((t) => t.includes(n)));
-    const wrongWording = absent.length > 0 ? ` NOTE: ${absent.map((n) => `"${n}"`).join(', ')} is not found as text in the files this task changed. If re-recording GREEN with the project test command (or a plan-listed command) still produces no duration for ${absent.length === 1 ? 'this name' : 'these names'}, the plan wording is probably wrong (a ## Tests bullet must start with the quoted test name, as the test file titles it, before the dash; a code span or a sentence is not a name). Remedy, from IMPLEMENTING: write amendments/<NNN>.md, edit PLAN.md so the bullet quotes the real test title, run agent.sh refreeze ${id} <NNN>.md; the new plan hash voids the worker evidence, so record RED and GREEN again, then IMPLEMENTED. The GREEN rerun applies only after a REVIEW_TESTS failure` : '';
+    const wrongWording = absent.length > 0 ? ` NOTE: ${absent.map((n) => `"${n}"`).join(', ')} is not found as text in the files this task changed. If re-recording GREEN with the project test command (or a plan-listed command) still produces no duration for ${absent.length === 1 ? 'this name' : 'these names'}, the plan wording is probably wrong (a ## Tests bullet must start with the quoted test name, as the test file titles it, before the dash; a code span or a sentence is not a name). Remedy, from IMPLEMENTING: write amendments/<NNN>.md, edit PLAN.md so the bullet quotes the real test title, run agent.sh refreeze ${id} <NNN>.md; the new plan hash voids the worker evidence, so record RED and GREEN again, then IMPLEMENTED (only an amendment that just adds existing test files to ## Sibling tests keeps the earlier records, A403). The GREEN rerun applies only after a REVIEW_TESTS failure` : '';
     if (lacking.length > 0) fail(`IMPLEMENTED blocked: the plan names ${lacking.map((n) => `"${n}"`).join(', ')} and no recorded GREEN duration matches. Back to the implementer: re-run the plan-listed Verification command (or the project test command) and re-record GREEN with the duration of EVERY plan-named test read from the real output (agent.sh worker-evidence ${id} GREEN pass), then record IMPLEMENTED again. In a fix round for a REVIEW_TESTS finding of exactly this kind, with the tree unchanged, agent.sh worker-evidence ${id} GREEN rerun does the re-recording (the control plane runs the plan-listed commands and reads the durations itself)${wrongWording}`);
   }
   const m = measureRun(ctx, id, { runner: realRunner(ctx, verifyCommandTimeout(ctx.config())), controlGreen });

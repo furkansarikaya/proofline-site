@@ -64,7 +64,11 @@ re-run it on a weaker model (D7).
    `next` prints that computed list as `fix_path=<path>` lines (`fix_path=*`: any frozen scope path); paste them
    into `ALLOWED_SCOPE`, do not work them out by hand. The fix must change the tree and stay inside that scope. One exception (A325): when the only open finding is a REVIEW_TESTS `not_measured` finding `no_recorded_duration` (a plan-named test has no recorded duration) and the task patch is the reviewed one, the implementer runs `A worker-evidence <ID> GREEN rerun` instead of editing: the control plane runs the plan-listed commands and records the durations itself (a fix round, one per `handoff IMPLEMENTING`, no approval, no gate pass), `A handoff <ID> IMPLEMENTED` is then accepted on the unchanged tree and the reviewer dispatches again. Any other finding (security, secrets, correctness, `command_not_double_run`, verifier, scope) still needs a tree change. A `command_not_double_run` finding (an implementer's GREEN with a command that is neither plan-listed nor the project test command) is cured by recording GREEN again with a plan-listed or project test command and the durations of all the tests the narrow record claimed; the narrow record is then superseded (A336) and no longer demanded. A path
    the plan never scoped needs the user's scope approval (`A ask` with the D13 block), then a PLAN.md amendment and
-   `A refreeze`; `amend` is for CODE_DONE/DONE runs only.
+   `A refreeze`; `amend` is for CODE_DONE/DONE runs only. One exception (A403): an implementer BLOCKED on existing
+   test files the plan does not list gets an amendment that ONLY adds them to `## Sibling tests` (nothing else in the
+   task or plan changes; `A refreeze <ID> <AMENDMENT> --rebind-qa`); when the batch summary or the plan approval the user
+   gave covers that class, the refreeze asks nothing, keeps the earlier RED/GREEN, and the implementer records RED and GREEN
+   for each added file. Otherwise the refreeze refuses with the scope refusal and writes the scope request: relay it.
 4. `A handoff <ID> IMPLEMENTED`, `A tier <ID>`, `A pipeline <ID>`. Every gate is now `stale` or `missing`
    (any byte change); re-run exactly the gates that are not `pass`/`waived`.
 5. Round 2 sets `escalation=yes`; `decide` adds `fix_round_2` (a stronger effort step for the implementer and the
@@ -75,12 +79,18 @@ re-run it on a weaker model (D7).
    Never open another round, never ask for a waiver to escape the bound.
 7. **Test review cap (A359, A379).** The tests review loop has its own caps: the plan's `## Test review budget` `rounds`
    (else `test_trust.review_rounds`) and `minutes` (else `test_trust.review_minutes`), the minutes counted by the
-   control plane from the loop's first recorded tests reviewer dispatch (so record it: `dispatch.sh`, or
-   `decide <ID> reviewer --focus tests --agent-path` right before the Agent call). When `handoff <ID> IMPLEMENTING` or `--re-review` says
+   control plane as the mutant work of the tests reviewer's own dispatches (A402: each dispatch from its `decide` row to
+   its last recorded mutant result; your other dispatches and waits do not count, so record each one: `dispatch.sh`, or
+   `decide <ID> reviewer --focus tests --agent-path` right before the Agent call; A407: that `decide` row also makes
+   `submit` require `files` and `command`, or `scope: full-suite` with a reason, on every claim mutant, so say so in the
+   tests reviewer's assignment). The plan approval request prints a
+   `test review estimate:` line (criteria, files, minutes, cap): relay it with the plan. When `handoff <ID> IMPLEMENTING` or `--re-review` says
    `test review cap reached`, REVIEW_TESTS still fails and nothing passes: relay the recorded question
    (`agent.sh questions <ID>`) once, verbatim. A larger cap is an amendment of the plan's `## Test review budget`
    (the usual `amend`/`refreeze` and the user's approval); accepting residual survivors is `agent.sh waive` with
-   the user's own words naming each mutant (never SECURITY or SECRETS); otherwise `agent.sh terminate`. Do not
+   the user's own words naming each mutant (never SECURITY or SECRETS); criteria the cap left without a claim mutant
+   are one `NOT MUTATED:` row the user accepts once (`request-approval <ID> waive:<that id>`, then `waive`), which
+   never covers a survivor, a claim killed by an error, SECRETS or SECURITY; otherwise `agent.sh terminate`. Do not
    type a cap yourself, and do not run `raise-budget` for a budget the user already approved: the control plane
    applies it at the freeze and at `handoff IMPLEMENTED`.
 8. **Weight (A364).** `agent.sh pipeline <ID>` prints `profile=light|full`, `mutation_testing=on|off` and `design_group=optional|off`
