@@ -1,0 +1,27 @@
+---
+// The head of a skill page (TASK-054, GH-45, DESIGN-docs "Layout rules" bullet "Skill page"): the first sentence of the description at 19 px, the rule line with the rule itself
+// in weight 500 (left out when the source has none), and one row of label-over-value pairs, Role and Version, between two hairlines (the Role pair is left out when the source has
+// no Role line, the whole row when it has neither pair). It is plain text from src/lib/skill-meta.ts, never html. SyncedPage.astro puts it between the provenance row and the
+// body. Its rules are in src/styles/docs.css (imported by Base.astro, so the build keeps one stylesheet).
+import { SKILL_TEXT } from '../../lib/skill-meta.ts';
+import type { SkillMeta } from '../../lib/skill-meta.ts';
+import type { Lang } from '../../lib/meta.ts';
+
+interface Props {
+  meta: SkillMeta;
+  lang: Lang;
+}
+
+const { meta, lang } = Astro.props;
+const text = SKILL_TEXT[lang];
+const facts = meta.role !== null || meta.version !== null;
+---
+
+<p class="skill-desc">{meta.sentence}</p>
+{meta.rule !== null && <p class="skill-rule">{text.rule}: <strong>{meta.rule}</strong></p>}
+{facts && (
+  <dl class="skill-facts">
+    {meta.role !== null && <div><dt>{text.role}</dt><dd>{meta.role}</dd></div>}
+    {meta.version !== null && <div><dt>{text.version}</dt><dd>{meta.version}</dd></div>}
+  </dl>
+)}

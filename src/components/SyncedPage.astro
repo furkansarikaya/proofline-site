@@ -5,7 +5,10 @@
 // puts this in its `main`, followed by the page foot.
 import StaleNotice from './StaleNotice.astro';
 import DocsProvenance from './docs/DocsProvenance.astro';
+import SharedRules from './docs/SharedRules.astro';
+import SkillHead from './docs/SkillHead.astro';
 import { enhance } from '../lib/docs-enhance.ts';
+import { splitSharedRules } from '../lib/skill-meta.ts';
 import type { SyncedEntry } from '../lib/synced.ts';
 
 interface Props {
@@ -13,13 +16,21 @@ interface Props {
 }
 
 const { entry: source } = Astro.props;
-// The entry of this page with its body enhanced: both `set:html` values below are html of the transform (tests/home.test.mjs lists them), the body only with its blocks, tables and headings wrapped.
-const entry = { ...source, body: enhance(source.body, { lang: source.lang, fences: source.fences }) };
+// A skill page (TASK-054): the head parts come from the entry, its body is the body without the rule paragraph and the Role sentence (the head shows them), and the block of shared
+// rules is cut out of the enhanced body and folded by SharedRules.astro. Any other page is its body, as before.
+const meta = source.skillMeta;
+const enhanced = enhance(meta === null ? source.body : meta.body, { lang: source.lang, fences: source.fences });
+const parts = meta === null ? { before: enhanced, shared: null, after: '' } : splitSharedRules(enhanced);
+// The entry of this page with its body enhanced: the html values below are html of the transform (tests/home.test.mjs lists them), the body only with its blocks, tables and headings wrapped.
+const entry = { ...source, body: parts.before };
 ---
 
 <article class="synced">
   {entry.note && <StaleNotice href={entry.note.href} h1={entry.note.h1} />}
   <Fragment set:html={entry.head} />
   <DocsProvenance entry={entry} />
+  {meta !== null && <SkillHead meta={meta} lang={source.lang} />}
   <Fragment set:html={entry.body} />
+  {parts.shared !== null && <SharedRules shared={parts.shared} lang={source.lang} />}
+  {parts.after !== '' && <Fragment set:html={parts.after} />}
 </article>

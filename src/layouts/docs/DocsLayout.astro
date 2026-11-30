@@ -13,14 +13,17 @@ import type { SyncedEntry } from '../../lib/synced.ts';
 
 interface Props {
   entry: SyncedEntry;
+  /** The title and the lead of a page that has no source file (the docs home pages and the catalogue, TASK-054): a site-written title; the page foot leaves itself out for it. */
+  own?: { readonly title: string; readonly lead: string };
 }
 
-const { entry } = Astro.props;
+const { entry, own } = Astro.props;
 const text = docsText(entry.lang);
 const outline = entry.headings.length > 0;
+const title = own === undefined ? { kind: 'synced' as const, h1: entry.h1 } : { kind: 'site' as const, text: own.title };
 ---
 
-<Base path={entry.address} title={{ kind: 'synced', h1: entry.h1 }} lead={entry.lead}>
+<Base path={entry.address} title={title} lead={own === undefined ? entry.lead : own.lead}>
   <script is:inline slot="head" src="/assets/docs.js"></script>
   <a slot="top" class="skip" href="#main">{text.skip}</a>
   <div slot="shell" class="wrap docs">
@@ -32,7 +35,7 @@ const outline = entry.headings.length > 0;
     {outline && <DocsOutline entry={entry} />}
     <main id="main" class="doc">
       <slot />
-      <DocsPageFoot entry={entry} />
+      {own === undefined && <DocsPageFoot entry={entry} />}
     </main>
     <span id="live" class="sr" role="status"></span>
   </div>

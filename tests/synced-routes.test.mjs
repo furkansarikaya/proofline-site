@@ -13,6 +13,7 @@ import { ENV_KEYS } from '../src/lib/indexing.ts';
 import { loadSyncedSite, skillsIndex, syncedRoutes } from '../src/lib/synced.ts';
 import { blobId, buildLock, listing, serializeLock, treeText } from '../scripts/lib/lock.mjs';
 import { loadLinkMap, siteAddress } from '../scripts/lib/linkmap.mjs';
+import { roleWords, ruleLine } from '../src/lib/skill-meta.ts';
 import { transformDocument } from '../scripts/lib/transform.mjs';
 import { makeTempDir } from './temp-dirs.mjs';
 
@@ -185,7 +186,7 @@ describe('synced routes', () => {
     for (const dir of ['docs/skills', 'docs/concepts', 'docs/guides']) assert.ok(names(dir).length > 0, `${dir} holds pages`);
     for (const page of ['docs/proof/index.html', 'docs/limits/index.html']) assert.ok(existsSync(join(out, page)), `${page} is built`);
     assert.deepEqual(names('docs'), ['concepts', 'guides', 'limits', 'proof', 'skills'], 'no other folder under docs: no decisions, no adr, no index');
-    assert.ok(!existsSync(join(out, 'docs', 'index.html')) && !existsSync(join(out, 'docs', 'guides', 'index.html')) && !existsSync(join(out, 'docs', 'concepts', 'index.html')), 'no index page');
+    assert.ok(existsSync(join(out, 'docs', 'index.html')) && !existsSync(join(out, 'docs', 'guides', 'index.html')) && !existsSync(join(out, 'docs', 'concepts', 'index.html')), 'the docs home (TASK-054) is the one index page; no guides index and no concepts index');
     for (const name of names('docs/skills')) {
       assert.deepEqual(readdirSync(join(out, 'docs', 'skills', name)), ['index.html'], `${name}: the page folder holds only its page, no references or assets`);
       assert.ok(!name.endsWith('-decisions'), `${name} is not a decisions page`);
@@ -291,7 +292,9 @@ describe('synced pages', () => {
         assert.ok(text.includes(match[0]), `${address}: the placeholder ${match[0]} is visible text`);
       }
       // the links of the text are the addresses the link map returns
-      const expected = load(transformDocument(path, sourceOf(path), { rewrite: map.rewrite }).html)('a').toArray().map((a) => a.attribs.href);
+      // a skill page (TASK-054) shows its rule line and its Role sentence in the head, so their links are not links of the text
+      const transformed = transformDocument(path, sourceOf(path), { rewrite: map.rewrite }).html;
+      const expected = load(/^skills\/[^/]+\/SKILL\.md$/.test(path) ? roleWords(ruleLine(transformed).html).html : transformed)('a').toArray().map((a) => a.attribs.href);
       // the heading anchors of the docs layout (a.h-a, TASK-053) are links to the page itself and not links of the document
       assert.deepEqual($('article.synced a').toArray().filter((a) => !$(a).closest('[role="note"]').length && !$(a).hasClass('h-a')).map((a) => a.attribs.href), expected, `${address}: the links come from the link map`);
     }

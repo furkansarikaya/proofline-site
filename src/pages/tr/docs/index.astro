@@ -1,0 +1,40 @@
+---
+// The Turkish docs home (TASK-054, GH-45, AC-5, ADR 0002 point 8, FR-17): the two Turkish guides first, then one labelled list of every page that exists in English only. Each item
+// is a link to the English address; its English title and the tag EN carry the language English, and a visually hidden phrase says in Turkish that the page is in English, so the
+// item text is clear to a screen reader and the page shows no noise on about fifty rows. The text column links no other address under the Turkish prefix. The lists are read from
+// the lock through src/lib/docs-home.ts. The page has no source file, so the layout takes its title and lead from here and prints no page foot.
+import DocsLayout from '../../../layouts/docs/DocsLayout.astro';
+import DocsProvenance from '../../../components/docs/DocsProvenance.astro';
+import { LLMS, docsHomeGroups, docsPageEntry, homeHeadings, homeText } from '../../../lib/docs-home.ts';
+import { syncedSite } from '../../../lib/synced.ts';
+
+const site = syncedSite();
+const text = homeText('tr');
+const groups = docsHomeGroups(site, 'tr');
+const entry = docsPageEntry(site, { lang: 'tr', address: '/tr/docs/', h1: text.title, lead: text.sentence, headings: homeHeadings(groups) });
+---
+
+<DocsLayout entry={entry} own={{ title: text.title, lead: text.sentence }}>
+  <article class="synced">
+    <h1>{text.title}</h1>
+    <DocsProvenance entry={entry} />
+    <p>{text.sentence}</p>
+    <p><a class="mono" href={LLMS}>{LLMS}</a>{text.llms}</p>
+    {groups.map((group) => (
+      <Fragment>
+        <h2 id={group.id}>{group.title}</h2>
+        <ul class="home-list">
+          {group.links.map((link) => (
+            <li>
+              {link.english ? (
+                <a href={link.href}><span lang="en" class={link.mono ? 'mono' : undefined}>{link.label}</span> <span class="tag" lang="en">EN</span><span class="sr">{text.englishNote}</span></a>
+              ) : (
+                <a href={link.href}>{link.label}</a>
+              )}
+            </li>
+          ))}
+        </ul>
+      </Fragment>
+    ))}
+  </article>
+</DocsLayout>

@@ -14,6 +14,8 @@ import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { warn as warnLine } from './meta.ts';
 import type { Lang } from './meta.ts';
+import { plainText, skillParts } from './skill-meta.ts';
+import type { SkillMeta } from './skill-meta.ts';
 import { checkStale, langOf, registerGuidePairs } from './translations.ts';
 import type { Pair } from './translations.ts';
 
@@ -47,6 +49,9 @@ export interface SyncedEntry {
   readonly copy: string;
   /** The skill name and description of a skill page, else null. */
   readonly skill: { readonly name: string; readonly description: string } | null;
+  /** The head parts of a skill page (sentence, rule, role words, version, and the body without the rule paragraph and the Role sentence), else null. A field of its own:
+   *  `skill` and `skillsIndex` keep their keys. */
+  readonly skillMeta: SkillMeta | null;
   /** The note of a Turkish guide whose English guide changed: the address and H1 of the English guide, else null. */
   readonly note: { readonly href: string; readonly h1: string } | null;
 }
@@ -70,7 +75,8 @@ const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const ENGLISH_GUIDE = /^docs\/guides\/[^/]+\.md$/;
 const SKILL = /^skills\/[^/]+\/SKILL\.md$/;
 const SHORT_COMMIT = 8;
-const DOCS_SHORT_COMMIT = 7;
+/** The characters of the commit the provenance row shows when the pin has no tag (the docs home pages read it too, through `docsPageEntry` of src/lib/docs-home.ts). */
+export const DOCS_SHORT_COMMIT = 7;
 const FRONTMATTER = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
 
 /** Throws the one error shape of this module: `synced: <where>: <message>`. */
@@ -92,19 +98,6 @@ export function syncedRoutes(lock: { readonly files: readonly { readonly path: s
 function provenanceOf(lang: Lang, pin: { readonly commit: string; readonly tag: string | null }): string {
   const reference = pin.tag ?? pin.commit.slice(0, SHORT_COMMIT);
   return lang === 'en' ? `Taken from proofline ${reference}` : `proofline ${reference} sürümünden alındı`;
-}
-
-const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-
-/** The plain text of a fragment of the transform's html: the tags removed, the entities read back. */
-function plainText(html: string): string {
-  return html.replace(/<[^>]*>/g, '').replace(/&(?:#x([0-9a-f]+)|#([0-9]+)|([a-z]+));/gi, (match: string, hex?: string, dec?: string, name?: string) => {
-    if (hex !== undefined || dec !== undefined) {
-      const code = hex !== undefined ? parseInt(hex, 16) : parseInt(dec as string, 10);
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
-    }
-    return ENTITIES[(name as string).toLowerCase()] ?? match;
-  });
 }
 
 interface MdNode {
@@ -178,11 +171,13 @@ export function loadSyncedSite(root: string = process.cwd(), options: SyncedOpti
     const lang = langOf(address);
 
     let skill: SyncedEntry['skill'] = null;
+    let skillMeta: SkillMeta | null = null;
     let lead: string;
     if (SKILL.test(path)) {
       const description = page.frontmatter.description;
       if (typeof description !== 'string' || description.trim() === '') fail(`${address} (${path})`, 'the skill has no frontmatter description');
       skill = { name: path.split('/')[1] as string, description: (description as string).replace(/\s+/g, ' ').trim() };
+      skillMeta = skillParts(skill.name, page.frontmatter, body);
       lead = description as string;
     } else {
       const paragraph = /<p>([\s\S]*?)<\/p>/.exec(body);
@@ -199,7 +194,7 @@ export function loadSyncedSite(root: string = process.cwd(), options: SyncedOpti
     const headings = page.headings.filter((heading: { depth: number; id: string }) => heading.depth >= 2 && heading.depth <= 4 && heading.id !== '');
     return {
       path, address, markdownAddress: `${address.slice(0, -1)}.md`, lang, h1: h1s[0].text as string, lead, head, body, provenance: provenanceOf(lang, pin),
-      tag: pin.tag ?? null, shortCommit: pin.commit.slice(0, DOCS_SHORT_COMMIT), headings, fences: fenceLanguages(text), copy, skill, from,
+      tag: pin.tag ?? null, shortCommit: pin.commit.slice(0, DOCS_SHORT_COMMIT), headings, fences: fenceLanguages(text), copy, skill, skillMeta, from,
     };
   });
   map.finish();
@@ -231,6 +226,8 @@ export function syncedSite(): SyncedSite {
   const root = process.cwd();
   if (loaded === null || loaded.root !== root) {
     loaded = { root, site: existsSync(join(root, 'sync', 'lock.json')) ? loadSyncedSite(root) : { pin: { commit: '', tag: null }, entries: [], pairs: [] } };
+    // The cut sentence of each skill description is printed once, so a reviewer of the build output can read where the rule cut it (the rule is a text heuristic).
+    for (const entry of loaded.site.entries) if (entry.skill !== null && entry.skillMeta !== null) console.info(`[proofline] skill sentence: ${entry.skill.name}: ${entry.skillMeta.sentence}`);
   }
   return loaded.site;
 }

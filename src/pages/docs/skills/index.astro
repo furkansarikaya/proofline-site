@@ -1,0 +1,25 @@
+---
+// The skill catalogue (TASK-054, GH-45, AC-7): the title, a lead that reads the count from the lock, and one definition list with a row for each skill. No heading of a group, no
+// outline and no page foot (the page has no source file). The address /docs/skills/ has no synced page, so this file and the injected route of the synced pages do not clash.
+import DocsLayout from '../../../layouts/docs/DocsLayout.astro';
+import DocsProvenance from '../../../components/docs/DocsProvenance.astro';
+import SkillCatalogue from '../../../components/docs/SkillCatalogue.astro';
+import { catalogueLead, catalogueRows, docsPageEntry } from '../../../lib/docs-home.ts';
+import { docsText } from '../../../lib/docs-nav.ts';
+import { syncedSite } from '../../../lib/synced.ts';
+
+const site = syncedSite();
+const title = docsText('en').catalogue;
+const rows = catalogueRows(site);
+const lead = catalogueLead(rows.length);
+const entry = docsPageEntry(site, { lang: 'en', address: '/docs/skills/', h1: title, lead });
+---
+
+<DocsLayout entry={entry} own={{ title, lead }}>
+  <article class="synced">
+    <h1>{title}</h1>
+    <DocsProvenance entry={entry} />
+    <p>{lead}</p>
+    <SkillCatalogue rows={rows} />
+  </article>
+</DocsLayout>
