@@ -39,6 +39,7 @@ import { MAX_TREES, hgit, populatedGitlinks, repoDrivers } from './hgit.mjs';
 import { cleanupRun, sbBlockOnly } from './runend.mjs';
 import { ciChainOk, ciFixRecs, commitMessageIsApproved, lifecycleFolderStatus, requireRun, runDir } from './runs.mjs';
 import { statusBlockBody, statusBlockUpdate } from './statusblock.mjs';
+import { trackerSync } from './trackersync.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -214,23 +215,25 @@ export function prView(ctx, pr) {
   const info = detectPlatform(ctx);
   const cli = info.cli;
   if (cli !== 'gh' && cli !== 'glab' && cli !== 'az') return 'unreadable';
-  const t = resolveTool(ctx, cli);
+  const door = cli === 'az' ? undefined : ctx.io?.tools?.[cli]; // A395: the tool of an in-process call (tests)
+  const t = door ? { path: cli } : resolveTool(ctx, cli);
   if ('unreadable' in t) return t.unreadable;
+  const runT = door ? (/** @type {unknown} */ _c, /** @type {unknown} */ _i, /** @type {string} */ _p, /** @type {string[]} */ a) => door(a) : runTool;
   const up = (/** @type {unknown} */ s) => asciiUpper(String(s ?? '?'));
   if (cli === 'gh') {
-    const r = runTool(ctx, info, t.path, ['pr', 'view', pr, '--json', 'state,isDraft,headRefOid,headRefName,baseRefName,headRepositoryOwner']);
+    const r = runT(ctx, info, t.path, ['pr', 'view', pr, '--json', 'state,isDraft,headRefOid,headRefName,baseRefName,headRepositoryOwner']);
     const j = r.status === 0 ? parseJson(r.out) : undefined;
     if (!j || typeof j !== 'object') return 'unreadable';
     return `${j.state} ${String(j.isDraft)} ${j.headRefOid} ${j.headRefName} ${j.baseRefName} ${j.headRepositoryOwner?.login ?? '-'}`;
   }
   if (cli === 'glab') {
-    const r = runTool(ctx, info, t.path, ['mr', 'view', pr, '-F', 'json']);
+    const r = runT(ctx, info, t.path, ['mr', 'view', pr, '-F', 'json']);
     const j = r.status === 0 ? parseJson(r.out) : undefined;
     if (!j || typeof j !== 'object') return 'unreadable';
     const state = j.state === 'opened' ? 'OPEN' : j.state === 'merged' ? 'MERGED' : up(j.state);
     return `${state} ${String(j.draft ?? j.work_in_progress ?? false)} ${j.sha ?? ''} ${j.source_branch ?? ''} ${j.target_branch ?? ''} ${j.source_project_id === j.target_project_id ? info.owner : '-'}`;
   }
-  const r = runTool(ctx, info, t.path, ['repos', 'pr', 'show', '--id', pr, ...(info.orgUrl !== '' ? ['--org', info.orgUrl] : []), '-o', 'json']);
+  const r = runT(ctx, info, t.path, ['repos', 'pr', 'show', '--id', pr, ...(info.orgUrl !== '' ? ['--org', info.orgUrl] : []), '-o', 'json']);
   const j = r.status === 0 ? parseJson(r.out) : undefined;
   if (!j || typeof j !== 'object') return 'unreadable';
   const state = j.status === 'active' ? 'OPEN' : j.status === 'completed' ? 'MERGED' : up(j.status);
@@ -715,6 +718,7 @@ export function deliverMerged(ctx, id, flag) {
   if (existsSync(bd) && !textLines(fileText(ctx, `${bd}/merged.tsv`) ?? '').some((l) => l.startsWith(`${id}\t`))) appendFileSync(`${bd}/merged.tsv`, `${id}\t-\t${now().epoch}\n`);
   ctx.out(`merge recorded for ${id}: ${how}\n`);
   statusBlockUpdate(ctx, id, 'merged');
+  trackerSync(ctx, id, 'done'); // A390: the delivered issue is closed (completed) with one state label; a failure is a warning
   const fin = sbFinalPrepare(ctx, id);
   const main = ctx.sharedMain();
   const adapter = ctx.config().get('tasks.adapter', 'markdown');
@@ -1182,6 +1186,7 @@ export function deliverStep(ctx, id, step, prArg) {
       consumeApproval(ctx, id, /** @type {string} */ (app));
       ctx.out(createCmd(ctx, v('base'), br, v('title'), `${rel}/PR_BODY.md`));
       statusBlockUpdate(ctx, id, 'pr-opened');
+      trackerSync(ctx, id, 'review'); // A390: only with tasks.status_map
       if (v('merge_by') === 'user') {
         // round 3: the delivered commit, kept so the merge can be recorded from git later (deliver-merged)
         writeFileSync(`${ddir}/MERGE_HEAD`, `${head}\t${v('base')}\t${br}\n`);
@@ -1208,6 +1213,7 @@ export function deliverStep(ctx, id, step, prArg) {
       // (never run again), not a half-cleaned run that looks unmerged.
       if (isDirP(batchDir(ctx))) appendFileSync(`${batchDir(ctx)}/merged.tsv`, `${id}\t${prArg}\t${now().epoch}\n`);
       statusBlockUpdate(ctx, id, 'merged', prArg);
+      trackerSync(ctx, id, 'done'); // A390: as in deliver-merged
       const fin = sbFinalPrepare(ctx, id, prArg);
       inProcessCleanup(ctx, id); // the merge is proved above (the platform tool read it merged); the cleanup is a call of this process
       sbFinalPut(ctx, id, fin);

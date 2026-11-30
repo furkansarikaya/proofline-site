@@ -226,6 +226,28 @@ export async function outsideOk(ctx, p) {
   return `${p} is outside the project. A run writes nothing outside the copy (registered worktrees and the runtime's own storage excepted); a path that merely shares a prefix with the project root is outside too`;
 }
 
+/**
+ * A396: a write into the MAIN tree's `.agents/runs/<ID>/` while the run ID lives in its own worktree (`.agents/local/worktrees/<ID>`, and the main tree holds no
+ * RUN.yaml of ID) is refused, whoever writes and whether a run is active or not: the copy would stay behind in the main tree, outside the run (no gate reads it,
+ * no cleanup removes it) and block the next `start` of ID ("run already exists"). Found in a real trial: a verifier in the run worktree wrote VERIFY.md by an absolute
+ * path of the main tree. Null when the path is not such a copy.
+ * @param {import('../lib/context.mjs').HookContext} ctx @param {string} p @returns {Promise<string | null>}
+ */
+export async function mainCopyOfWorktreeRun(ctx, p) {
+  if (ctx.mainRoot === '') return null;
+  const { rel, abs } = await relpathAbs(ctx, p);
+  if (rel.startsWith('@') || abs === '') return null;
+  const main = physical(ctx.mainRoot) || ctx.mainRoot;
+  if (!abs.startsWith(`${main}/`) || abs.startsWith(`${main}/.agents/local/worktrees/`)) return null;
+  const m = /^\.agents\/runs\/([A-Za-z0-9][A-Za-z0-9._-]*)(\/|$)/.exec(abs.slice(main.length + 1));
+  if (!m) return null;
+  const id = m[1];
+  if (isFile(`${main}/.agents/runs/${id}/RUN.yaml`)) return null; // the run lives in the main tree
+  const wt = `${main}/.agents/local/worktrees/${id}`;
+  if (!isDir(`${wt}/.agents/runs/${id}`)) return null;
+  return `the run ${id} lives in its worktree: write ${wt}/${abs.slice(main.length + 1)} instead (a copy in the main tree is outside the run, no gate reads it, and it blocks a later start of ${id}, A396)`;
+}
+
 /** `target_ok P`. @param {import('../lib/context.mjs').HookContext} ctx @param {string} p0 @returns {Promise<string | null>} */
 export async function targetOk(ctx, p0) {
   if (isWin() && winSpell(p0).bad) return 'cannot resolve the target path';
@@ -373,7 +395,7 @@ export async function pathOk(ctx, po) {
     if (t === '@run') { if (po.startsWith(`${run}/`)) hit = true; }
     else if (t === 'PRODUCT_SCOPE') {
       if (po.startsWith(`${run}/`)) hit = true;
-      for (const s of planScope(`${ctx.sroot}/${run}/PLAN.md`)) {
+      for (const s of await planScope(ctx, `${ctx.sroot}/${run}/PLAN.md`)) {
         if (s.endsWith('/')) { if (po.startsWith(s)) hit = true; } else if (po === s) hit = true;
       }
     } else if (t.startsWith('/')) { if (ownMatch(po, t.slice(1), '')) hit = true; } else if (ownMatch(po, t, `${run}/`)) hit = true;
@@ -396,15 +418,23 @@ export async function pathOk(ctx, po) {
   return null;
 }
 
-/** The scope paths of PLAN.md (the awk of path_ok): the lines `  - path: X` between `scope:` and `---`. @param {string} plan @returns {string[]} */
-function planScope(plan) {
+/**
+ * The scope paths of PLAN.md (the awk of path_ok): the lines `  - path: X` between `scope:` and `---`, plus the `## Sibling tests` paths that the freeze adds to the frozen scope
+ * (A362). A388 (issue 379): those are read with the control plane's own parser (records.mjs siblingTestPaths), so the two readers cannot drift; when it cannot be loaded no
+ * sibling path is added (the safe side: the edit is refused as before), and a sibling entry never grants a subtree.
+ * @param {import('../lib/context.mjs').HookContext} ctx @param {string} plan @returns {Promise<string[]>}
+ */
+async function planScope(ctx, plan) {
   const out = [];
   let i = false;
-  for (const l of readText(plan).split('\n')) {
+  const text = readText(plan);
+  for (const l of text.split('\n')) {
     if (l === 'scope:') { i = true; continue; }
     if (i && l === '---') break;
     if (i && l.startsWith('  - path: ')) out.push(...l.slice(10).replace(/["']/g, '').split(/[ \t\n]+/).filter((x) => x !== ''));
   }
+  const rec = await import(pathToFileURL(`${ctx.agents ? ctx.agents.coreDir : `${ctx.mainRoot}/.agents/scripts`}/core/records.mjs`).href).catch(() => null);
+  if (rec && typeof rec.siblingTestPaths === 'function') out.push(...rec.siblingTestPaths(text).filter((/** @type {string} */ p) => !p.endsWith('/')));
   return out;
 }
 

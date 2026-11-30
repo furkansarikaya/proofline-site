@@ -19,6 +19,7 @@ import { ledgerToken } from './questions.mjs';
 import { freshness, verifyHandoff, verifyScope } from './commands/verify.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { bytes } from './config.mjs';
+import { trackerSync } from './trackersync.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -62,7 +63,7 @@ export function amendRun(ctx, id, input) {
   if (state !== 'CODE_DONE') fail(`amend reopens a CODE_DONE/DONE run only (execution.state is '${state}'); before CODE_DONE, findings go through the gates and the fix loop`);
   enforceTaskBranch(ctx, id); verifySeal(ctx, id, dir);
   quietly(ctx, () => { must(freshness(ctx, id)); must(verifyHandoff(ctx, id, true)); });
-  const text = input ?? readStdin();
+  const text = input ?? readStdin(ctx);
   const reason = fieldFromText(text, 'reason'); const fscope0 = fieldFromText(text, 'fix_scope'); const finstr = fieldFromText(text, 'fix_instruction');
   const auth = fieldFromText(text, 'authorized_by'); const pchange = fieldFromText(text, 'plan_change');
   if (!justificationOk(reason)) fail(`amend requires a specific reason (>=20 chars). ${amendHint(id)}`);
@@ -98,6 +99,7 @@ export function amendRun(ctx, id, input) {
   setRunValue(ctx, id, 'handoff', 'code_done_patch_sha256', 'PENDING');
   if (sectionKeyPresent(ctx, dir, 'completion_report', 'published')) { setRunValue(ctx, id, 'completion_report', 'published', 'false'); setRunValue(ctx, id, 'completion_report', 'receipt', 'PENDING'); }
   led(ctx, id, 'REOPEN', prevHs, 'IMPLEMENTING', `${ledgerToken(dir, `gates/${name}.yaml`)} authorized_by=${auth}: ${reason}`);
+  trackerSync(ctx, id, 'reopen'); // A390: the task left done, the issue goes back (reopened, in-progress)
   ctx.out(`run reopened: ${id} (${name}); handoff IMPLEMENTING, execution AMENDING ${bytes('—')} implement the bounded fix, then every required gate runs again\n`);
   return 0;
 }
@@ -137,11 +139,14 @@ export function reopenRun(ctx, id) {
   const st = sectionValue(ctx, dir, 'execution', 'state');
   if (st !== 'FAILED' && st !== 'BLOCKED') fail(`reopen takes a FAILED or BLOCKED run only (${id} is ${st}); a CODE_DONE run is reopened with 'agent.sh amend'`);
   verifySeal(ctx, id, dir);
-  const reason = fieldFromText(readStdin(), 'reason');
+  const reason = fieldFromText(readStdin(ctx), 'reason');
   if (!justificationOk(reason)) fail("reopen requires a specific 'reason:' on stdin (>=20 chars: what changed since the run ended)");
   const termRow = ledgerRows(ctx, dir, 'terminate').pop();
   const prev = termRow === undefined ? '' : termRow.from;
   if (prev === '') fail(`reopen: the ledger has no terminate transition for ${id}`);
+  // A396: reopen restores a run whose plan was frozen; one that ended before its freeze has no frozen plan to restore (freshness would say only "freeze mismatch: task")
+  const frozen = sectionValue(ctx, dir, 'freeze', 'task_sha256');
+  if (frozen === '' || frozen === 'PENDING') fail(`reopen: ${id} ended (${st}) before its plan was frozen, so there is no frozen plan to restore; reopen applies to a run that was frozen or finished. For a new run of the same task: agent.sh cleanup ${id}, then agent.sh start ${id} again`);
   enforceTaskBranch(ctx, id);
   // 1. the plan is unchanged and the scope still holds
   const before = ctx.chunks.length;
@@ -189,6 +194,7 @@ export function reopenRun(ctx, id) {
   if (sectionKeyPresent(ctx, dir, 'execution', 'knowledge_reason')) setRunValue(ctx, id, 'execution', 'knowledge_reason', '');
   led(ctx, id, 'REOPEN', hs, hs, `${ledgerToken(dir, `gates/${name}.yaml`)} reopened from ${st}, authorized_by=user approval ${base}: ${reason}`);
   if (budget !== null) quietly(ctx, () => raiseBudgetCommand(ctx, [id, String(n)]));
+  trackerSync(ctx, id, 'reopen'); // A390: a parked run runs again, the issue goes back to in-progress
   ctx.out(`run reopened: ${id} (${name}); execution ${st} -> ${prev}, handoff ${hs}, fix rounds restart at 0; gates that did not pass or whose inputs changed run again (agent.sh next ${id})\n`);
   return 0;
 }

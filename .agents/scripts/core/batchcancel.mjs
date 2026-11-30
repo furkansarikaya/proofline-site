@@ -16,8 +16,11 @@ import { removeEvidenceWorktrees } from './handoff.mjs';
 import { hgit } from './hgit.mjs';
 import { ledgerAppend } from './lock.mjs';
 import { isDir, isFile } from './paths.mjs';
-import { fileText, readBytes, textLines, validTaskId } from './records.mjs';
+import { fileText, readBytes, sectionValue, textLines, validTaskId } from './records.mjs';
+import { copyName, copyUnchanged, isTaskCopy } from './taskcopy.mjs';
+import { recordedSource } from './adapters/lib.mjs';
 import { archiveRun, sbBlockOnly, worktreeDepFolders } from './runend.mjs';
+import { trackerSync } from './trackersync.mjs';
 import { rwDir, rwRegistered, worktreeRemove } from './worktree.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -30,8 +33,8 @@ function runsIn(d) { try { return readdirSync(d).filter((n) => !n.startsWith('.'
 
 /**
  * The work in a run worktree that removing it would destroy: changed, untracked and git-ignored files (not the run's own records under `.agents/runs/` and `.agents/local/`,
- * not a file the preparation copied in that is still the main tree's exact copy, not a regenerable dependency folder of `worktree_deps.folders`, not the task's own file under the tasks folder, which `start` moves
- * to in-progress/ and the status block edits; the main tree keeps its copy), and
+ * not a file the preparation copied in that is still the main tree's exact copy, not a regenerable dependency folder of `worktree_deps.folders`, not the task's own file under the tasks folder (A395: a tracker run's unchanged local copy, or the file a markdown run records
+ * and the tracked place it left; the main tree keeps its copy)), and
  * a HEAD that no branch or remote branch holds (commits made on the detached HEAD). `null` when git cannot tell (the worktree is then kept as work).
  * @param {Context} ctx @param {string} wt @param {string} id @returns {string[] | null}
  */
@@ -47,9 +50,19 @@ export function unsavedWork(ctx, wt, id) {
   let out = textLines(st.stdout.toString('latin1')).map((l) => l.slice(3)).filter((p) => p !== '' && !p.startsWith('.agents/runs/') && !p.startsWith('.agents/local/')
     && !deps.some((f) => p === f || p === `${f}/` || p.startsWith(`${f}/`) || p.includes(`/${f}/`))
     && !(copied.includes(p) && sameAsMain(p)));
-  // the run's own bookkeeping of its task file: `start` moves it to in-progress/ and the status block changes it (the task file of the main tree stays)
+  // the run's own bookkeeping of its task file (A395). A tracker-sourced run: its local copy (isTaskCopy, the test `start` and the worktree cleanup use), and only while its
+  // bytes are the ones start recorded (an edited copy is work). A markdown run: the file the run records as its task (`start --task-file` moved it to in-progress/, or
+  // the create wrote it there; the status block changes it) and the tracked place it left. Nothing else of that name counts (the task file of the main tree stays).
   const td = ctx.config().get('tasks.dir', '.agents/tasks').replace(/\/+$/, '');
-  const own = (/** @type {string} */ p) => { const b = p.slice(p.lastIndexOf('/') + 1); return p.startsWith(`${td}/`) && b.endsWith('.md') && (b === `${id}.md` || b.startsWith(`${id}-`)); };
+  const rd = `${wt}/.agents/runs/${id}`;
+  const rs = recordedSource(fileText(ctx, `${rd}/TASK.md`) ?? '');
+  const source = rs !== null && rs.tracker !== 'markdown' ? `${rs.tracker} ${rs.url}` : '';
+  const taskPath = existsSync(`${rd}/RUN.yaml`) ? sectionValue(ctx, rd, 'task_source', 'path') : '';
+  const own = (/** @type {string} */ p) => {
+    if (source !== '') return isTaskCopy(ctx, p, id, source, wt) && copyUnchanged(ctx, id, p, wt);
+    if (!p.startsWith(`${td}/`) || !copyName(p.slice(p.lastIndexOf('/') + 1), id)) return false;
+    return p === taskPath || git(ctx, ['-C', wt, 'cat-file', '-e', `HEAD:${p}`]).status === 0;
+  };
   out = out.filter((p) => !own(p) && !sbBlockOnly(ctx, wt, p, id));
   const held = git(ctx, ['-C', wt, 'for-each-ref', '--contains', 'HEAD', '--count=1', '--format=%(refname)', 'refs/heads', 'refs/remotes']);
   if (held.status !== 0) return null;
@@ -80,8 +93,12 @@ export function batchCancel(ctx, args) {
   if (held.length > 0 && !discard) {
     fail(`cleanup --batch refused, nothing was removed: a task worktree of the batch holds work that is in no commit (changed, untracked or git-ignored files):\n  ${held.join('\n  ')}\nTell the user which files these are and ask: they commit or keep them, or they say in their own words to discard them; only then run: agent.sh cleanup --batch --discard-changes`);
   }
+  const merged = new Set(textLines(readBytes(`${bd}/merged.tsv`) ?? '').map((l) => l.split('\t')[0]));
   for (const id of ids) {
     const wt = rwDir(ctx, id);
+    // A390: a cancelled tracker task goes back to todo (reopened when it was closed), before its run records go; a task the batch merged stays delivered; a failure is a warning
+    const own = [`${wt}/.agents/runs/${id}`, `${main}/.agents/runs/${id}`].find((d) => isDir(d) && !isLink(d));
+    if (own !== undefined && !merged.has(id)) trackerSync(ctx, id, 'cancel', { dir: own });
     if (rwRegistered(ctx, wt)) {
       for (const r of runsIn(`${wt}/.agents/runs`)) { try { ledgerAppend(`${wt}/.agents/runs/${r}`, 'lead', 'batch-cancel', '-', '-', `cleanup --batch${discard ? ' --discard-changes' : ''}`); } catch { /* the row is a record, not a gate */ } }
       worktreeRemove(ctx, [id, '--force']);

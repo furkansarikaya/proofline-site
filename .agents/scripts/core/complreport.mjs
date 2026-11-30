@@ -12,6 +12,7 @@ import { led, must, quietly } from './lifeutil.mjs';
 import { localTaskSource, localTaskSourceRun, setRunValue } from './lifecycle.mjs';
 import { isFile } from './paths.mjs';
 import { adapterExists, runTaskAdapter } from './adapters/index.mjs';
+import { isMcp, mcpReport } from './mcpsource.mjs';
 import * as proc from './proc.mjs';
 import { assumptionStates } from './questions.mjs';
 import { fileLines, fileText, gateField, gatesEnforced, ledgerRows, sectionValue } from './records.mjs';
@@ -23,6 +24,7 @@ import { fixRoundsLedger, fixRoundsUsed, gateLatestFile, maxFixRounds, requiredG
 import { sha256, sha256File } from './hash.mjs';
 import { humanChecks, records, sectionLines } from './taskfile.mjs';
 import { freshness } from './commands/verify.mjs';
+import { unrecordedIssue } from './trackersync.mjs';
 import { listNames } from './ledger.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { auditClaims, checkClaimsBlock, claimsBlock, CLAIMS_BEGIN, CLAIMS_END, duplicateBlocks, verifyClaimsBlock } from './verifyclaims.mjs';
@@ -485,6 +487,9 @@ export function publishCompletionReport(ctx, id, given) {
   requireLead(ctx);
   if (sectionValue(ctx, dir, 'execution', 'state') !== 'CODE_DONE') fail('completion report may only be published after CODE_DONE');
   verifySeal(ctx, id, dir);
+  // A396: a tracker's issue gets the report comment only when the run records it as its source; the report stays in the run, as it was
+  const unrecorded = unrecordedIssue(ctx, adapter, id, fileText(ctx, `${dir}/TASK.md`) ?? '');
+  if (unrecorded !== '') fail(`completion report not published: ${unrecorded}; the report stays in .agents/runs/${id}/COMPLETION_REPORT.md. Keep it with the run's task file instead: agent.sh publish-completion-report ${id} markdown`);
   const report = `${dir}/COMPLETION_REPORT.md`;
   // A143: the Facts block of an earlier publish is removed first so it never satisfies a check, the text is checked against the records,
   // and a fresh block generated from them is appended verbatim.
@@ -549,6 +554,7 @@ export function publishCompletionReport(ctx, id, given) {
     led(ctx, id, 'publish-completion-report', 'CODE_DONE', 'CODE_DONE', `${adapter} ${receipt}`);
   }
   ctx.out(`completion report published: ${id} via ${adapter} -> ${receipt}\n`);
+  if (adapter === 'mcp' && isMcp(ctx)) mcpReport(ctx, id, report); // A394: the lead posts it with the update tool; a failed post is a warning (mcp-result update --failed)
   ctx.out(`final message: paste this line unchanged (A341), and state no visual, browser, screenshot or UI check of your own:\n${claims.line}\n`);
   return 0;
 }

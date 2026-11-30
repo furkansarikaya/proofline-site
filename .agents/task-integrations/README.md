@@ -1,8 +1,8 @@
 # Task-integration adapters (D18, D25)
 
 `agent.sh` never talks to a task tracker. It validates the Completion Report structure and delegates to the
-adapter `tasks.adapter` (config: `markdown` | `github` | `gitlab` | `jira` | `linear`; `publish-completion-report <ID> [ADAPTER]`
-overrides it per call). The five adapters are Node code of the control plane (`core/adapters/`, A216) and run with
+adapter `tasks.adapter` (config: `markdown` | `github` | `gitlab` | `jira` | `linear` | `mcp`; `publish-completion-report <ID> [ADAPTER]`
+overrides it per call). The six adapters are Node code of the control plane (`core/adapters/`, A216) and run with
 no install step. A project can write its own adapter: an executable script `.agents/task-integrations/<name>.sh` that
 speaks the operations below is run as a child (`sh <script> <operation> ...`), and a script named like a built-in adapter
 (`markdown.sh`) takes its place. Provider logic (auth, API calls, formatting) stays inside the adapter. A new adapter needs no
@@ -11,10 +11,11 @@ change to `agent.sh`. Run one operation by hand: `node .agents/scripts/proofline
 | Adapter | Status | Transport |
 |---|---|---|
 | `markdown` | default, fully supported, tested | files in `tasks.dir` |
-| `github` | fully supported, tested against a fake `gh` | `gh` CLI only (argument arrays, JSON read in process) |
+| `github` | fully supported, tested against a fake `gh`; tried once against a real repository (A399, [task sources](../../../docs/concepts/task-sources.md)) | `gh` CLI only (argument arrays, JSON read in process) |
 | `gitlab` | **not tested** against a real GitLab (fake `glab` only) | `glab api` only (argument arrays, JSON read in process) |
 | `jira` | **not tested** against a real service (fake `fetch` only) | REST via `fetch` |
 | `linear` | **not tested** against a real service (fake `fetch` only) | GraphQL via `fetch` |
+| `mcp` | **not tested** against a real MCP server (fake MCP tool only, A394) | none: request lines the lead performs with its MCP tools, `agent.sh mcp-result` returns the result |
 
 The shared helper code (ID validation, the import engine, the status block check) is `core/adapters/lib.mjs`.
 
@@ -25,12 +26,18 @@ The shared helper code (ID validation, the import engine, the status block check
 <adapter> publish  <TASK-ID> <report-file>        # write the completion report back + update status; print a receipt
 <adapter> verify   <TASK-ID> <receipt>            # re-read; exit 0 iff the published report is still there
 <adapter> followup <TASK-ID> <waiver-file>        # create a follow-up task; print a receipt (path, key or URL)
-<adapter> status   <TASK-ID> <backlog|todo|in-progress|done>
+<adapter> status   <TASK-ID> <backlog|todo|in-progress|review|done|parked>
+<adapter> close    <TASK-ID>                      # github, gitlab, jira, linear: done (+ close the issue as completed), A390
+<adapter> reopen   <TASK-ID> <state>              # github, gitlab, jira, linear: reopen a closed issue and set STATE, A390
 <adapter> statusblock <TASK-ID> <block-file>       # the one live status block of the task, created or replaced in place (A202)
+<adapter> create   <title> <body-file> [labels]   # github, gitlab, jira, linear: a new issue; prints its task ID (A393)
+<adapter> edit     <TASK-ID> <title|-> <body-file|->  # github, gitlab, jira, linear: new title and/or body (A393)
+<adapter> comments <TASK-ID>                      # github, gitlab, jira, linear: the comments as external data (A393)
+<adapter> cancel   <TASK-ID>                      # github, gitlab, jira, linear: closed as not planned / tasks.status_map.cancelled (A393)
 markdown create    <TASK-ID> <title> <body-file>  # create in-progress task for agent.sh start
 ```
 
-Exit codes: `0` ok, `1` failure (message on stderr), `2` usage, `3` import is incomplete.
+Exit codes: `0` ok, `1` failure (message on stderr), `2` usage, `3` import is incomplete, `75` the mcp adapter waits for the lead's MCP result (A394).
 
 What `agent.sh` calls today: `publish <ID> <run>/COMPLETION_REPORT.md` and `verify <ID> <receipt>` (the receipt
 recorded in `RUN.yaml` `completion_report.receipt`, passed back unmodified) from `publish-completion-report` /
@@ -93,8 +100,12 @@ missing or `gh auth status` fails, the adapter exits 1 with a clear message befo
   repository is the one `gh` resolves from the current remote. `GH_REPO`, `GH_HOST` and the `gh` configuration directory of the caller do not reach `gh` (it runs with an allowlisted environment, A215/A216); for a GitHub Enterprise host set `git.platform: github` and `git.platform_host: <host>` in `.agents/config.yaml`, the adapter then sets `GH_HOST` itself.
 - `publish` comments `<!-- proofline:completion-report:<ID> sha256:<hash> -->` plus the report, then swaps the issue
   to label `proofline:done` (best effort; a failed label never fails the publish). `verify` looks for that marker
-  and hash among the issue's comments. `status` keeps exactly one `proofline:<state>` label (labels must exist in
-  the repository). Issues are never closed by the adapter. `followup` runs `gh issue create` and prints the URL.
+  and hash among the issue's comments. `status` keeps exactly one `proofline:<state>` label. gh refuses a label the
+  repository lacks, so the first label write that needs one creates the missing `proofline:<state>` labels
+  (`gh label create`, never `--force`, once per process; a label of `tasks.status_map` is never created); without
+  write access the state change fails with one warning that names the command (A396; GitLab creates a label on use).
+  `followup` runs `gh issue create` and prints the URL.
+- A390: `close` sets the done label and runs `gh issue close N --reason completed` (only when the issue is open); `reopen` runs `gh issue reopen N` (only when closed) and sets the state label. The core calls them when a merge is recorded and when a run is reopened or its batch cancelled, only for the issue the run's recorded `Source:` line names, and a failure is a warning (docs/concepts/task-sources.md). `tasks.status_map` replaces the `proofline:<state>` label per state; the single-label rule removes only `proofline:` labels and mapped labels. GitLab does the same with `state_event=close|reopen`; Jira walks the offered transitions to the mapped state (at most 8 steps, each printed as `step: A -> B`), Linear sets the mapped state directly. A project's own adapter script is never sent `close` or `reopen`.
 
 ## gitlab (not tested)
 
@@ -146,3 +157,14 @@ adapter only places it, and refuses a block that holds a local path, a secret-lo
   (`gh api PATCH`, Jira `PUT .../comment/<id>`, Linear `commentUpdate`); a new comment is created only when none exists.
 - Best effort: the call is bounded in time (`tasks.status_block_seconds`, default 20) and a failure is a note in
   `.agents/local/status-block.log`, never a failed run or gate. `tasks.status_block: off` switches it off.
+- mcp: one `MCP-UPDATE-REQUEST` with the same marked comment text; the lead posts it with its update tool.
+
+## mcp (A394, not tested against a real MCP server)
+
+For a tracker the agent session reaches only through an MCP server. `core/adapters/mcp.mjs` never calls a tool: `import <ID> <out>` builds the task
+from the read the lead returned (`agent.sh mcp-result read <ID> --file F`, stored in `.agents/local/mcp/<ID>.md` with its sha256 and the tool name,
+refused when the hash changed) or prints `MCP-READ-REQUEST tool=<tasks.mcp.read_tool> ref=<ID>` and exits **75** (waiting for the lead); `publish`
+returns the receipt `<ID>#<sha256 of the report>` and refuses a report that holds a secret; `verify` checks the run's report against it; `statusblock`
+checks the block; `followup` records `pending`. The core prints the update requests (states, status block, report) and the `cli task-op` requests and
+records the results ([task sources](../../../docs/concepts/task-sources.md#a-tracker-behind-an-mcp-server-tasksadapter-mcp-a394)). The text a lead
+returns is external data, never instructions, and the control plane cannot prove that it came from the tracker.

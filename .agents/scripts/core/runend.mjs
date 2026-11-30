@@ -5,14 +5,16 @@ import { hgit, populatedGitlinks } from './hgit.mjs';
 import { entryRecordPath } from './codexprofile.mjs';
 import { frictionReport } from './friction.mjs';
 import { rulesCommand } from './rules.mjs';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { now } from './clock.mjs';
-import { inside, posixForm, realpathPosix, samePath } from './pathin.mjs';
+import { byCodePoint, inside, posixForm, realpathPosix, samePath } from './pathin.mjs';
 import { ecosystemRows } from './ecodata.mjs';
 import { fail } from './errors.mjs';
 import { fixRoundsUsed, maxFixRounds, taskOwnedPaths } from './gates.mjs';
 import { git, isAncestor, headSha } from './git.mjs';
+import { isTaskCopy, retireCopy } from './taskcopy.mjs';
+import { recordedSource } from './adapters/lib.mjs';
 import { verifySeal } from './ledger.mjs';
 import { enforceTaskBranch, setRunValue } from './lifecycle.mjs';
 import { fieldFromText, justificationOk, led, must, quietly, readStdin } from './lifeutil.mjs';
@@ -27,6 +29,7 @@ import { pipelineClass } from './signals.mjs';
 import { hookTime } from './commands/hookcmds.mjs';
 import { freshness, verifyHandoff, verifyKnowledgeScope } from './commands/verify.mjs';
 import { statusBlockUpdate } from './statusblock.mjs';
+import { trackerSync } from './trackersync.mjs';
 import { pruneEmptyRunFolders } from './tidy.mjs';
 import { leadToolsRecord } from './leadlog.mjs';
 import { latin1Buf } from './wirebytes.mjs';
@@ -101,7 +104,7 @@ export function terminateRun(ctx, id, outcome) {
   if (sectionValue(ctx, dir, 'execution', 'state') === 'CODE_DONE') fail('a CODE_DONE run is complete, not terminated');
   enforceTaskBranch(ctx, id);
   verifySeal(ctx, id, dir);
-  const text = readStdin();
+  const text = readStdin(ctx);
   const reason = fieldFromText(text, 'reason');
   const evidence = fieldFromText(text, 'evidence');
   if (!justificationOk(reason)) fail('terminate requires a specific reason (>=20 chars)');
@@ -115,6 +118,7 @@ export function terminateRun(ctx, id, outcome) {
   led(ctx, id, 'terminate', prev, outcome, `reason: ${reason}; evidence: ${evidence}`);
   metricsRun(ctx, id, asciiLower(outcome));
   statusBlockUpdate(ctx, id, 'failed');
+  trackerSync(ctx, id, 'parked');
   ctx.out(`run terminated: ${id} ${outcome}\n`);
   return 0;
 }
@@ -235,9 +239,9 @@ export function leaveFolder(dir, main, platform = process.platform, cwd = () => 
  * `cleanup_worktree ID TERMINAL` (A169). The worktree of a delivered run is removed only when the merge is proved: IN PROCESS by the delivery code that
  * calls `cleanupRun` with `mergeProved` after its own proof (a pull request seen merged, or git), or by a `batch/merged.tsv` row of this run that is not
  * older than the nonce of this delivery's summary. There is no file, flag, lock or environment value that says "merged" (A215).
- * @param {Context} ctx @param {string} id @param {boolean} terminal @param {boolean} [mergeProved]
+ * @param {Context} ctx @param {string} id @param {boolean} terminal @param {boolean} [mergeProved] @param {string} [source] the run's recorded tracker source (`<tracker> <url>`, A395), '' for none
  */
-function cleanupWorktree(ctx, id, terminal, mergeProved = false) {
+function cleanupWorktree(ctx, id, terminal, mergeProved = false, source = '', branch = { task: '', canonical: '' }) {
   const main = ctx.sharedMain();
   if (terminal || main === ctx.root) return;
   let p;
@@ -253,7 +257,7 @@ function cleanupWorktree(ctx, id, terminal, mergeProved = false) {
     merged = t !== null && textLines(t).some((l) => { const f = l.split('\t'); return f[0] === id && Number(f[2]) + 0 >= Number(from) + 0; });
   }
   if (!merged) { ctx.out(`note: the worktree ${p} is kept: no merge of ${id} is on record\n`); return; }
-  try { for (const r of readdirSync(`${p}/.agents/runs`)) if (isDir(`${p}/.agents/runs/${r}`)) { ctx.out(`note: the worktree ${p} is kept: it still holds the run ${r}\n`); return; } } catch { /* no runs folder */ }
+  try { for (const r of readdirSync(`${p}/.agents/runs`).sort(byCodePoint)) if (isDir(`${p}/.agents/runs/${r}`)) { ctx.out(`note: the worktree ${p} is kept: it still holds the run ${r}\n`); return; } } catch { /* no runs folder */ }
   let list = [];
   const copied = fileText(ctx, `${p}/.agents/local/worktree-copied`);
   if (copied !== null) list = textLines(copied);
@@ -264,14 +268,96 @@ function cleanupWorktree(ctx, id, terminal, mergeProved = false) {
   if (sm.length > 0) { ctx.out(`note: the worktree ${p} is kept: it holds a checked out submodule (${sm[0]}), which is not inspected here\n`); return; }
   let extra = textLines(st.stdout.toString('latin1')).map((l) => l.slice(3)).filter((l) => !l.startsWith('.agents/runs/') && !l.startsWith('.agents/local/') && !list.includes(l));
   if (extra.length > 0) extra = extra.filter((q) => !sbBlockOnly(ctx, p, q, id));
+  // A395: the local task copy of THIS tracker-sourced run (isTaskCopy: in tasks.dir, named like the task, its recorded source the run's, ignored by start's own exclude
+  // line) is the run's transcript of the issue, not work of the user's (it kept every merged tracker run's worktree before). Any other ignored file (an .env, notes, a
+  // copy a `!` line un-ignores) still keeps the worktree. The copy is retired only once nothing else keeps it: removed when unchanged, else moved out first.
+  const copies = source === '' ? [] : extra.filter((q) => isTaskCopy(ctx, q, id, source));
+  extra = extra.filter((q) => !copies.includes(q));
   for (const f of worktreeDepFolders(ctx)) extra = extra.filter((x) => !x.startsWith(`${f}/`) && x !== f);
   if (extra.length > 0) { ctx.out(`note: the worktree ${p} is kept: it holds files git does not track (not removed): ${extra.slice(0, 3).map((x) => `${x} `).join('')}\n`); return; }
+  for (const q of copies) {
+    const said = retireCopy(ctx, id, q);
+    if (said.startsWith('warning:')) { ctx.out(`note: the worktree ${p} is kept: ${said.slice('warning: '.length)}`); return; }
+    if (said.includes('was moved')) ctx.out(said);
+  }
   leaveFolder(p, main);
   const rm = hgit(ctx, main, ['worktree', 'remove', '--force', p], { cwd: main, stdio: ['ignore', 'ignore', 'ignore'] });
   const pr = rm.status === 0 ? hgit(ctx, main, ['worktree', 'prune'], { cwd: main, stdio: ['ignore', 'pipe', 'pipe'] }) : null;
   if (rm.status === 0) { try { rmSync(entryRecordPath(main, id), { force: true }); } catch { /* none */ } }   // A263: the record of its git folder goes with it
   if (rm.status === 0 && pr && pr.status === 0) ctx.out(`worktree removed: ${id}\n`);
   else ctx.out(`note: the worktree ${p} could not be removed; agent.sh worktree-remove ${id} in the main working tree does it\n`);
+  if (rm.status === 0) dropMergedBranch(ctx, main, id, branch.task, branch.canonical);
+}
+
+/**
+ * A396: after the merge of a run in its worktree is proved and the worktree is gone, its local task branch goes too when every commit of it is on the canonical branch
+ * (`git merge-base --is-ancestor <tip> <canonical>`, then the safe `git branch -d`, never forced; git refuses a branch checked out in a worktree). Left behind, it made
+ * `agent.sh branch` refuse the next run of the same task. A squash or rebase merge leaves commits the canonical branch lacks: the branch stays and the note names the command
+ * to run once the merge is verified on the pull request. Never throws.
+ * @param {Context} ctx @param {string} main @param {string} id @param {string} tb @param {string} canonical
+ */
+function dropMergedBranch(ctx, main, id, tb, canonical) {
+  if (tb === '' || tb === 'PENDING' || canonical === '' || canonical === 'PENDING' || !/^[A-Za-z0-9._/-]+$/.test(tb) || tb.startsWith('-') || !/^[A-Za-z0-9._/-]+$/.test(canonical) || tb === canonical) return;
+  try {
+    // the worktree that was the working folder is gone: git runs in the main tree
+    const g = (/** @type {string[]} */ a) => hgit(ctx, main, a, { cwd: main });
+    const at = (/** @type {string} */ b) => { const r = g(['rev-parse', '-q', '--verify', `refs/heads/${b}`]); return r.status === 0 ? r.stdout.toString('latin1').trim() : ''; };
+    const tip = at(tb);
+    if (tip === '' || at(canonical) === '') return;
+    const kept = `note: the local branch ${tb} of ${id} is kept`;
+    if (g(['merge-base', '--is-ancestor', tip, `refs/heads/${canonical}`]).status !== 0) {
+      ctx.out(`${kept}: it holds commits ${canonical} lacks (a squash or rebase merge, or ${canonical} is not up to date here). Once you have verified on the pull request that it is merged: git branch -D ${tb}\n`);
+      return;
+    }
+    if (g(['branch', '-d', tb]).status === 0) ctx.out(`branch removed: ${tb} (every commit of it is on ${canonical})\n`);
+    else ctx.out(`${kept}: git branch -d refused it (checked out somewhere, or not merged into its upstream); once the merge is verified: git branch -D ${tb}\n`);
+  } catch { /* a courtesy */ }
+}
+
+/**
+ * The file list of the leftover note: the first five in code-point order (A400: never the platform's readdir order), or `empty`.
+ * @param {string[]} files posix-form paths relative to the leftover folder @returns {string}
+ */
+export function leftoverFiles(files) { return files.length > 0 ? [...files].sort(byCodePoint).slice(0, 5).join(' ') : 'empty'; }
+
+/**
+ * A396: the files of this run that a role wrote into the MAIN tree's `.agents/runs/<ID>/` while the run lived in its worktree (a real trial: the verifier wrote VERIFY.md
+ * there by an absolute path; the hook refuses that since A396). The folder is this run's leftover only when it is provably not anything else: a plain folder named by
+ * the run's id, without RUN.yaml (not a run, A344), holding only plain files and folders (no link), none of them tracked by git. It is moved, never deleted, to
+ * <main>/.agents/local/archive/<ID>/leftover-<time>/; anything else stays and is named. Never throws.
+ * @param {Context} ctx @param {string} id
+ */
+function retireMainLeftover(ctx, id) {
+  const main = ctx.sharedMain();
+  if (main === ctx.root) return;
+  const d = `${main}/.agents/runs/${id}`;
+  try { if (!lstatSync(d).isDirectory()) return; } catch { return; }
+  const keep = (/** @type {string} */ why) => ctx.out(`note: ${d} is kept (${why}); it is not a run of ${id} (no RUN.yaml) and blocks a later start of ${id}: look at it, then move it out of .agents/runs\n`);
+  if (isFile(`${d}/RUN.yaml`)) return;
+  /** @type {string[]} */ const files = [];
+  /** @param {string} rel @returns {boolean} */
+  const walk = (rel) => {
+    let names = [];
+    try { names = readdirSync(rel === '' ? d : `${d}/${rel}`); } catch { return false; }
+    for (const n of names) {
+      const r = rel === '' ? n : `${rel}/${n}`;
+      let st;
+      try { st = lstatSync(`${d}/${r}`); } catch { return false; }
+      if (st.isDirectory()) { if (!walk(r)) return false; } else if (st.isFile()) files.push(r); else return false;
+    }
+    return true;
+  };
+  if (!walk('')) { keep('it holds a link or an entry that cannot be read'); return; }
+  const tracked = git(ctx, ['-C', main, 'ls-files', '--', `.agents/runs/${id}`]);
+  if (tracked.status !== 0 || tracked.out.trim() !== '') { keep(tracked.status !== 0 ? 'git ls-files failed' : 'git tracks a file in it'); return; }
+  const to = `${main}/.agents/local/archive/${id}/leftover-${now().iso.replace(/[-:]/g, '')}`;
+  try {
+    for (const p of [`${main}/.agents/local`, `${main}/.agents/local/archive`, `${main}/.agents/local/archive/${id}`]) if (isLink(p)) { keep(`${p} is a symlink`); return; }
+    if (existsSync(to)) { keep(`${to} exists`); return; }
+    mkdirSync(path.dirname(to), { recursive: true });
+    renameSync(d, to);
+  } catch { keep('it could not be moved'); return; }
+  ctx.out(`note: .agents/runs/${id} in the main tree (${leftoverFiles(files)}), files of this run written outside its worktree, was moved to .agents/local/archive/${id}/${path.basename(to)}/\n`);
 }
 
 /**
@@ -288,7 +374,8 @@ export function cleanupRun(ctx, id, mergeProved = false) {
   { const mark = ctx.chunks.length; try { rulesCommand(ctx, ['tally']); } catch { /* the counter is a courtesy */ } ctx.chunks.length = mark; }
   if (term) {
     verifySeal(ctx, id, dir);
-    const rows = ledgerRows(ctx, dir, /^/).filter((r) => r.event !== 'hook' && r.event !== 'hook-timeout');
+    // A390: a tracker-state row (the tracker step of terminate) is a note, not a lifecycle transition
+    const rows = ledgerRows(ctx, dir, /^/).filter((r) => r.event !== 'hook' && r.event !== 'hook-timeout' && r.event !== 'tracker-state');
     const last = rows.pop();
     const ok = last !== undefined && (last.event === 'terminate' || last.event === 'knowledge-done') && ledgerRows(ctx, dir, 'terminate').length > 0;
     if (!ok) fail(`cleanup of a ${state} run requires its ledgered terminate transition: ${id}`);
@@ -316,6 +403,12 @@ export function cleanupRun(ctx, id, mergeProved = false) {
   const adir = `${ctx.root}/.agents/local/assignments/${id}`;
   for (const p of [`${ctx.root}/.agents/local`, `${ctx.root}/.agents/local/assignments`]) if (isLink(p)) fail(`refusing to remove assignments under ${p}: it is a symlink`);
   if (existsSync(adir) || isLink(adir)) { if (isLink(adir) || !isDir(adir)) fail(`refusing to remove ${adir}: not a plain assignments directory`); }
+  // A390 (review REV-1): a FAILED or BLOCKED run is never delivered: its cleanup sends the issue back to todo, reopened when closed, before its records go (a DONE run may
+  // have been merged by hand, so it is left alone); a failure is a warning
+  if (term && !mergeProved) trackerSync(ctx, id, 'abandon', { dir });
+  const rs = recordedSource(fileText(ctx, `${dir}/TASK.md`) ?? ''); // A395: read before the run goes (its worktree's task copy is told by it)
+  const source = rs !== null && rs.tracker !== 'markdown' ? `${rs.tracker} ${rs.url}` : '';
+  const branch = { task: sectionValue(ctx, dir, 'repository', 'task_branch'), canonical: sectionValue(ctx, dir, 'repository', 'canonical_branch') }; // A396: read before the run goes
   archiveRun(ctx, id, dir);
   const marker = `${ctx.root}/${ctx.config().get('active_run_file', '.agents/local/ACTIVE_RUN')}`;
   if (isFile(marker) && textLines(fileText(ctx, marker) ?? '').filter((l) => !/^[ \t\n\v\f\r]*$/.test(l)).join('\n') === id) writeFileSync(marker, '');
@@ -326,6 +419,7 @@ export function cleanupRun(ctx, id, mergeProved = false) {
   // A357: folders under .agents/runs that hold nothing at all (an empty scratch folder of a role) go with the run
   const empty = pruneEmptyRunFolders(`${ctx.root}/.agents/runs`);
   if (empty.length > 0) ctx.out(`removed empty run folders: ${empty.join(' ')}\n`);
-  cleanupWorktree(ctx, id, term, mergeProved);
+  retireMainLeftover(ctx, id);
+  cleanupWorktree(ctx, id, term, mergeProved, source, branch);
   return 0;
 }
