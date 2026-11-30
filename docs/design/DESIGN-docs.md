@@ -87,6 +87,7 @@ Ratio of H1 to body is 2.6 (at least 2 for `read`). Sentence case everywhere; he
 | Copy button | Copy / Copied | Kopyala / Kopyalandı |
 | Copy button name | Copy this code | Bu kodu kopyala |
 | Copy refused (announced) | Could not copy; the code is selected, copy it by hand | Kopyalanamadı; kod seçildi, elle kopyala |
+| Heading anchor name | Link to this section | Bu bölüme bağlantı |
 | Page foot | Edit source, Markdown version, Previous, Next | Kaynakta düzenle, Markdown sürümü, Önceki, Sonraki |
 | Shared rules | Shared rules, "The same in every skill" | Ortak kurallar, "Her skill'de aynı" |
 | Role, Version | Role, Version | Rol, Sürüm |

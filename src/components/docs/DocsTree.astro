@@ -1,0 +1,51 @@
+---
+// The documentation tree of the docs surface (TASK-053, DESIGN-docs "Page structure" and "Layout rules"): a named `nav` with the top list, the guides, the concepts, the
+// skills and the reference pages, every page a plain link (no `details`: the whole tree reads without a script). The groups, their order, the count of the skills and the
+// English-only tags of the Turkish tree come from src/lib/docs-nav.ts. The docs home and the skill catalogue are always listed, as links when their page is built and as plain text
+// when it is not (a later task builds them), so no built page links to a missing address. Its rules are in src/styles/docs.css (imported by Base.astro, so the build keeps one stylesheet).
+import { docsTree } from '../../lib/docs-nav.ts';
+import { pageAddresses } from '../../lib/indexing.ts';
+import { syncedAddresses, syncedSite } from '../../lib/synced.ts';
+import type { SyncedEntry } from '../../lib/synced.ts';
+
+interface Props {
+  entry: SyncedEntry;
+}
+
+const { entry } = Astro.props;
+// The pages written for the site and the synced pages: only the keys of the glob are used, as in src/components/marketing/Header.astro.
+const siteFiles = Object.keys(import.meta.glob('../../pages/**/*.astro')).map((file) => file.replace('../../pages', '.'));
+const site = syncedSite();
+const tree = docsTree(site, entry.lang, entry.address, pageAddresses(siteFiles, syncedAddresses(site)));
+---
+
+<nav id="tree" class="tree" aria-label={tree.name}>
+  {tree.groups.map((group) => (
+    group.title === null ? (
+      group.links.length > 0 && (
+        <ul class="tree-top">
+          {group.links.map((link) => (
+            <li>
+              {link.href === null ? (
+                <span class="off" lang={link.english ? 'en' : undefined}>{link.label}{link.english && <span class="tag" lang="en">EN</span>}</span>
+              ) : (
+                <a href={link.href} lang={link.english ? 'en' : undefined} aria-current={link.current ? 'page' : undefined}>{link.label}{link.english && <span class="tag" lang="en">EN</span>}</a>
+              )}
+            </li>
+          ))}
+        </ul>
+      )
+    ) : (
+      <div class="tg">
+        <p class="tg-h">{group.title}</p>
+        {group.links.length > 0 && (
+          <ul>
+            {group.links.map((link) => (
+              <li><a href={link.href} class={link.mono ? 'mono' : undefined} lang={link.english ? 'en' : undefined} aria-current={link.current ? 'page' : undefined}>{link.label}{link.english && <span class="tag" lang="en">EN</span>}</a></li>
+            ))}
+          </ul>
+        )}
+      </div>
+    )
+  ))}
+</nav>

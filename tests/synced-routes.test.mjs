@@ -259,14 +259,14 @@ describe('synced pages', () => {
     assert.equal($tdd(out)('h1').text(), 'tdd-proof', 'the H1 of the tdd-proof skill is its name');
     assert.equal($tdd(out)('title').text(), `tdd-proof | ${BRAND}`);
 
-    // a pin without a tag names the first 8 characters of the commit
+    // a pin without a tag names the first 7 characters of the commit (TASK-053, AC-7)
     const dir = realProject();
     put(join(dir, 'sync', 'pin.json'), `${JSON.stringify({ commit: pin.commit, tag: null })}\n`);
-    assert.ok(pin.commit.startsWith('b6d7f0ff'), 'the candidate pin starts with b6d7f0ff');
+    assert.ok(pin.commit.startsWith('b6d7f0f'), 'the candidate pin starts with b6d7f0f');
     const untagged = build(dir);
     assert.equal(untagged.status, 0, `the build with a null tag exits 0: ${untagged.output.slice(-600)}`);
     for (const path of englishPages) {
-      assert.equal(htmlOf(untagged.out, siteAddress(path))('h1').next().text(), 'Taken from proofline b6d7f0ff', `${siteAddress(path)}: the short commit stands in for the tag`);
+      assert.equal(htmlOf(untagged.out, siteAddress(path))('h1').next().text(), 'Taken from proofline b6d7f0f',`${siteAddress(path)}: the short commit stands in for the tag`);
     }
   });
 
@@ -292,7 +292,8 @@ describe('synced pages', () => {
       }
       // the links of the text are the addresses the link map returns
       const expected = load(transformDocument(path, sourceOf(path), { rewrite: map.rewrite }).html)('a').toArray().map((a) => a.attribs.href);
-      assert.deepEqual($('article.synced a').toArray().filter((a) => !$(a).closest('[role="note"]').length).map((a) => a.attribs.href), expected, `${address}: the links come from the link map`);
+      // the heading anchors of the docs layout (a.h-a, TASK-053) are links to the page itself and not links of the document
+      assert.deepEqual($('article.synced a').toArray().filter((a) => !$(a).closest('[role="note"]').length && !$(a).hasClass('h-a')).map((a) => a.attribs.href), expected, `${address}: the links come from the link map`);
     }
     assert.ok(placeholders > 0, 'the pinned documents hold at least one placeholder, so the check ran');
     assert.equal(map.finish(), undefined);

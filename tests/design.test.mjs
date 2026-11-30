@@ -115,6 +115,8 @@ function colour(value) {
 }
 
 const TOKENS = ['--bg', '--surface', '--frame', '--ink', '--muted', '--accent', '--block', '--rule', '--grid', '--hatch'];
+// The three tokens of the docs surface (TASK-053, DESIGN-docs "New items"): two colours and the width of the text column. They are not in the DESIGN.md table of the 10 colours.
+const DOCS_TOKENS = ['--install-bg', '--code-bg', '--measure'];
 
 /** { '--bg': { light: 'value', dark: 'value' }, ... } from the Tokens table of DESIGN.md. */
 function designTokens() {
@@ -258,7 +260,7 @@ describe('tokens', () => {
     };
     for (const mode of ['light', 'dark']) {
       assert.ok(sets[mode], `tokens.css has the ${mode} value rule`);
-      assert.deepEqual(Object.keys(sets[mode]).sort(), [...TOKENS].sort(), `the ${mode} rule holds exactly the 10 tokens`);
+      assert.deepEqual(Object.keys(sets[mode]).sort(), [...TOKENS, ...DOCS_TOKENS].sort(), `the ${mode} rule holds the 10 tokens and the 3 tokens of the docs surface`);
       for (const name of TOKENS) {
         const want = colour(table[name][mode]);
         const have = colour(sets[mode][name]);
@@ -280,7 +282,10 @@ describe('tokens', () => {
     for (const [label, selector, at, mode] of expectations) {
       const set = tokenRule(rules, selector, at);
       assert.ok(set, `tokens.css has the rule for ${label}`);
-      assert.deepEqual(Object.keys(set).sort(), [...TOKENS].sort(), `${label}: the 10 tokens are written out`);
+      assert.deepEqual(Object.keys(set).sort(), [...TOKENS, ...DOCS_TOKENS].sort(), `${label}: the 10 tokens and the 3 tokens of the docs surface are written out`);
+      assert.match(set['--install-bg'], /^#[0-9a-f]{6}$/, `${label}: --install-bg is a literal colour`);
+      assert.match(set['--code-bg'], /^rgba\([0-9., ]+\)$/, `${label}: --code-bg is a literal colour`);
+      assert.equal(set['--measure'], '33em', `${label}: --measure is the width of the text column`);
       for (const name of TOKENS) {
         assert.match(set[name], /^(#[0-9a-fA-F]{3,6}|rgba\([0-9., ]+\))$/, `${label}: ${name} is a literal colour, never derived`);
         assert.deepEqual(colour(set[name]), colour(table[name][mode]), `${label}: ${name} holds the ${mode} value`);

@@ -1,0 +1,39 @@
+---
+// The layout of the docs surface (TASK-053, DESIGN-docs "Page structure", "Accessibility" and "Scripts"): the skip link first, the shared header, the button row of the
+// phone, the documentation tree, the outline and the text. The grid places the outline right of the text by CSS (src/styles/docs.css); in the document the order is the order
+// a page without a script is read in: skip link, header, tree, outline, text. The page holds one script, /assets/docs.js, synchronous in the head with no inline body,
+// and no controls.js. The shared layout Base.astro supplies the head, the header and the footer; this layout fills its `head`, `top` and `shell` slots.
+// The outline and its button are left out when the page has no heading of level 2 to 4. `span#live` is the one polite live region the copy buttons of docs.js write to.
+import Base from '../Base.astro';
+import DocsOutline from '../../components/docs/DocsOutline.astro';
+import DocsPageFoot from '../../components/docs/DocsPageFoot.astro';
+import DocsTree from '../../components/docs/DocsTree.astro';
+import { docsText } from '../../lib/docs-nav.ts';
+import type { SyncedEntry } from '../../lib/synced.ts';
+
+interface Props {
+  entry: SyncedEntry;
+}
+
+const { entry } = Astro.props;
+const text = docsText(entry.lang);
+const outline = entry.headings.length > 0;
+---
+
+<Base path={entry.address} title={{ kind: 'synced', h1: entry.h1 }} lead={entry.lead}>
+  <script is:inline slot="head" src="/assets/docs.js"></script>
+  <a slot="top" class="skip" href="#main">{text.skip}</a>
+  <div slot="shell" class="wrap docs">
+    <div class="mbar" id="mbar">
+      <button type="button" class="mbtn" data-menu="tree" aria-expanded="false" aria-controls="tree">{text.menuTree}</button>
+      {outline && <button type="button" class="mbtn" data-menu="toc" aria-expanded="false" aria-controls="toc">{text.menuOutline}</button>}
+    </div>
+    <DocsTree entry={entry} />
+    {outline && <DocsOutline entry={entry} />}
+    <main id="main" class="doc">
+      <slot />
+      <DocsPageFoot entry={entry} />
+    </main>
+    <span id="live" class="sr" role="status"></span>
+  </div>
+</Base>

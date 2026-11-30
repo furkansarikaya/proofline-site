@@ -261,6 +261,17 @@ function closedEnv() {
  * is `head > script[src="/assets/controls.js"]`, without async, defer, type, nomodule, integrity or crossorigin and without a body.
  */
 function assertScripts(rel, $) {
+  if (SYNCED.includes(rel)) {
+    // A synced page (TASK-053, AC-22) holds the docs script and nothing else: `head > script[src="/assets/docs.js"]`, with no async, defer, type, nomodule, integrity or
+    // crossorigin attribute and no body; it holds no controls script and no JSON-LD block.
+    assert.equal($('script').length, 1, `${rel} holds the docs script only`);
+    const docs = $('head > script[src="/assets/docs.js"]');
+    assert.equal(docs.length, 1, `${rel}: the docs script is in the head`);
+    for (const attribute of ['async', 'defer', 'type', 'nomodule', 'integrity', 'crossorigin']) assert.equal(docs.attr(attribute), undefined, `${rel}: the docs script has no ${attribute} attribute`);
+    assert.equal(docs.text(), '', `${rel}: the docs script has no body`);
+    assert.equal($('script[src="/assets/controls.js"]').length, 0, `${rel}: no controls script on a docs page`);
+    return;
+  }
   if (!(rel in HOMES) && !CONTROLS_ONLY.has(rel)) {
     assert.equal($('script').length, 0, `${rel} holds no script element`);
     return;

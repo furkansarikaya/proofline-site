@@ -1,6 +1,6 @@
 ---
 // The English synced pages (TASK-052): one page for each English document of the manifest. The route `/docs/[...path]` is injected by astro.config.mjs.
-import Base from '../layouts/Base.astro';
+import DocsLayout from '../layouts/docs/DocsLayout.astro';
 import SyncedPage from '../components/SyncedPage.astro';
 import { syncedSite } from '../lib/synced.ts';
 
@@ -14,6 +14,6 @@ export function getStaticPaths() {
 const { entry } = Astro.props;
 ---
 
-<Base path={entry.address} title={{ kind: 'synced', h1: entry.h1 }} lead={entry.lead}>
+<DocsLayout entry={entry}>
   <SyncedPage entry={entry} />
-</Base>
+</DocsLayout>

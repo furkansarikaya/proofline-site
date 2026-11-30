@@ -9,6 +9,9 @@ import { blobId, commitMismatch, validateLock, validatePin } from '../../scripts
 import { loadLinkMap, siteAddress } from '../../scripts/lib/linkmap.mjs';
 import { markdownCopy } from '../../scripts/lib/markdown-copy.mjs';
 import { transformDocument } from '../../scripts/lib/transform.mjs';
+import remarkGfm from 'remark-gfm';
+import remarkParse from 'remark-parse';
+import { unified } from 'unified';
 import { warn as warnLine } from './meta.ts';
 import type { Lang } from './meta.ts';
 import { checkStale, langOf, registerGuidePairs } from './translations.ts';
@@ -29,8 +32,17 @@ export interface SyncedEntry {
   /** The html of the H1 element and the html that follows it. */
   readonly head: string;
   readonly body: string;
-  /** The provenance sentence that sits under the H1. */
+  /** The provenance sentence of TASK-052 (the commit of 8 characters when the pin has no tag). The docs page reads `tag` and `shortCommit` through `provenance()` of
+   *  src/lib/docs-nav.ts; this field stays because tests/turkish-guides.test.mjs pins it. */
   readonly provenance: string;
+  /** The tag of the pin, null when the pin has none. */
+  readonly tag: string | null;
+  /** The first 7 characters of the pinned commit: what the provenance row shows when the pin has no tag. */
+  readonly shortCommit: string;
+  /** The headings of level 2 to 4 that have an id, in document order: the entries of the outline. */
+  readonly headings: readonly { readonly depth: number; readonly text: string; readonly id: string }[];
+  /** The language word of each code block of the document, in document order, lower case; an empty string for a block with none (a fence with no word, an indented block). */
+  readonly fences: readonly string[];
   /** The Markdown copy. */
   readonly copy: string;
   /** The skill name and description of a skill page, else null. */
@@ -58,6 +70,8 @@ const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const ENGLISH_GUIDE = /^docs\/guides\/[^/]+\.md$/;
 const SKILL = /^skills\/[^/]+\/SKILL\.md$/;
 const SHORT_COMMIT = 8;
+const DOCS_SHORT_COMMIT = 7;
+const FRONTMATTER = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
 
 /** Throws the one error shape of this module: `synced: <where>: <message>`. */
 function fail(where: string, message: string): never {
@@ -91,6 +105,28 @@ function plainText(html: string): string {
     }
     return ENTITIES[(name as string).toLowerCase()] ?? match;
   });
+}
+
+interface MdNode {
+  type: string;
+  lang?: string | null;
+  children?: MdNode[];
+}
+
+/**
+ * The language word of each code block of a Markdown source, in document order, lower case ('' for a block with none). The transform drops the word and its allowlist has
+ * no class on `pre` (ADR 0003 point 5), so the docs layout reads it here, from the raw text, with the parser the transform uses, and matches it to the `pre` elements by
+ * their order. The front matter is masked as the transform masks it, so its indented lines are no code block.
+ */
+export function fenceLanguages(text: string): string[] {
+  const bare = text.replace(/^﻿+/, '').replace(FRONTMATTER, (block: string) => block.replace(/[^\r\n]/g, ' '));
+  const words: string[] = [];
+  const walk = (node: MdNode): void => {
+    if (node.type === 'code') words.push((node.lang ?? '').toLowerCase());
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(unified().use(remarkParse).use(remarkGfm).parse(bare) as MdNode);
+  return words;
 }
 
 function readJson(file: string, name: string): unknown {
@@ -160,7 +196,11 @@ export function loadSyncedSite(root: string = process.cwd(), options: SyncedOpti
       from = page.translatedFrom;
       if (!guides.has(from.source)) fail(`${address} (${path})`, `translated-from names ${from.source}, which is not an English guide of the lock`);
     }
-    return { path, address, markdownAddress: `${address.slice(0, -1)}.md`, lang, h1: h1s[0].text as string, lead, head, body, provenance: provenanceOf(lang, pin), copy, skill, from };
+    const headings = page.headings.filter((heading: { depth: number; id: string }) => heading.depth >= 2 && heading.depth <= 4 && heading.id !== '');
+    return {
+      path, address, markdownAddress: `${address.slice(0, -1)}.md`, lang, h1: h1s[0].text as string, lead, head, body, provenance: provenanceOf(lang, pin),
+      tag: pin.tag ?? null, shortCommit: pin.commit.slice(0, DOCS_SHORT_COMMIT), headings, fences: fenceLanguages(text), copy, skill, from,
+    };
   });
   map.finish();
 

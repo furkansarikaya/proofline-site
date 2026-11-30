@@ -1,4 +1,5 @@
-/* Design tokens: the colour table of docs/design/DESIGN.md. Light and dark are written out separately; neither is derived from the other. */
+/* Design tokens: the colour table of docs/design/DESIGN.md. Light and dark are written out separately; neither is derived from the other.
+   The last three tokens of each block belong to the docs surface (docs/design/DESIGN-docs.md "New items"): the ground of code blocks, the ground of inline code and the width of the text column. */
 
 :root {
   color-scheme: light;
@@ -12,6 +13,9 @@
   --rule: rgba(10, 10, 10, 0.3);
   --grid: rgba(10, 10, 10, 0.09);
   --hatch: rgba(10, 10, 10, 0.2);
+  --install-bg: #e8e5df;
+  --code-bg: rgba(10, 10, 10, 0.07);
+  --measure: 33em;
 }
 
 /* No data-theme attribute: the system setting decides. data-theme="light" keeps the light values above. */
@@ -28,6 +32,9 @@
     --rule: rgba(232, 228, 220, 0.26);
     --grid: rgba(232, 228, 220, 0.07);
     --hatch: rgba(232, 228, 220, 0.17);
+    --install-bg: #121618;
+    --code-bg: rgba(232, 228, 220, 0.09);
+    --measure: 33em;
   }
 }
 
@@ -43,6 +50,9 @@
   --rule: rgba(10, 10, 10, 0.3);
   --grid: rgba(10, 10, 10, 0.09);
   --hatch: rgba(10, 10, 10, 0.2);
+  --install-bg: #e8e5df;
+  --code-bg: rgba(10, 10, 10, 0.07);
+  --measure: 33em;
 }
 
 :root[data-theme="dark"] {
@@ -57,4 +67,7 @@
   --rule: rgba(232, 228, 220, 0.26);
   --grid: rgba(232, 228, 220, 0.07);
   --hatch: rgba(232, 228, 220, 0.17);
+  --install-bg: #121618;
+  --code-bg: rgba(232, 228, 220, 0.09);
+  --measure: 33em;
 }

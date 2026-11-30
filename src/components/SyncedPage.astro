@@ -1,21 +1,25 @@
 ---
-// The text column of a synced page (TASK-052, DESIGN-docs "Provenance"): the stale note of a Turkish guide (when its English guide changed), the H1, the provenance
-// sentence and the body, all from the transform's html. The shared layout Base.astro puts this in its one `main`; the docs layout is a later task.
+// The text of a synced page (TASK-052, TASK-053, DESIGN-docs "Provenance"): the stale note of a Turkish guide (when its English guide changed), the H1, the provenance row
+// and the body, all from the transform's html. The body goes through src/lib/docs-enhance.ts once: a fence gets its box with the copy button, a table its scrolling region and a
+// heading of level 2 to 4 its anchor. The place above the H1 and the element after it are the contract of the earlier task. The docs layout (src/layouts/docs/DocsLayout.astro)
+// puts this in its `main`, followed by the page foot.
 import StaleNotice from './StaleNotice.astro';
+import DocsProvenance from './docs/DocsProvenance.astro';
+import { enhance } from '../lib/docs-enhance.ts';
 import type { SyncedEntry } from '../lib/synced.ts';
 
 interface Props {
   entry: SyncedEntry;
 }
 
-const { entry } = Astro.props;
+const { entry: source } = Astro.props;
+// The entry of this page with its body enhanced: both `set:html` values below are html of the transform (tests/home.test.mjs lists them), the body only with its blocks, tables and headings wrapped.
+const entry = { ...source, body: enhance(source.body, { lang: source.lang, fences: source.fences }) };
 ---
 
-<div class="wrap">
-  <article class="synced">
-    {entry.note && <StaleNotice href={entry.note.href} h1={entry.note.h1} />}
-    <Fragment set:html={entry.head} />
-    <p class="taken">{entry.provenance}</p>
-    <Fragment set:html={entry.body} />
-  </article>
-</div>
+<article class="synced">
+  {entry.note && <StaleNotice href={entry.note.href} h1={entry.note.h1} />}
+  <Fragment set:html={entry.head} />
+  <DocsProvenance entry={entry} />
+  <Fragment set:html={entry.body} />
+</article>
