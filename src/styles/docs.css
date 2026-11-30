@@ -1,0 +1,604 @@
+/* The docs surface (TASK-053): the skip link, the columns, the tree, the outline, the text and its components, the page foot and the menu buttons of the phone. Imported by
+   src/layouts/Base.astro after docs-synced.css, so the build keeps one stylesheet; every rule that is not the skip link or the search place of the header sits below `.docs`,
+   so no other page changes. docs/design/DESIGN-docs.md is the source of the values. Colours come from the tokens (var(--token)) only. No transition, no animation, no smooth
+   scroll, no shadow, no gradient, no radius: the surface has no motion and its boxes are square. The page reads without a script: the buttons, the copy buttons and the
+   theme button stay hidden until docs.js adds `js` to the html element (src/styles/components.css). The width of the text column is the token --measure. */
+
+/* ---- the skip link: the first focusable element, shown only while it has focus ---- */
+.skip {
+  position: absolute;
+  left: 12px;
+  top: -60px;
+  z-index: 20;
+  padding: 10px 14px;
+  background: var(--ink);
+  color: var(--bg);
+  text-decoration: none;
+}
+
+.skip:focus {
+  top: 8px;
+}
+
+/* ---- the header of a docs page: the place for the search button takes no room while it is empty ---- */
+.bar [data-search-slot]:empty {
+  display: none;
+}
+
+/* ---- the columns: tree, text, outline; the three areas keep their place whatever the order of the document ---- */
+.docs {
+  display: grid;
+  grid-template-columns: 256px minmax(0, var(--measure)) 216px;
+  grid-template-areas: "tree main toc";
+  column-gap: 48px;
+  align-items: start;
+  font-size: 17px;
+}
+
+.docs .mbar {
+  display: none;
+  grid-area: mbar;
+}
+
+.docs .tree {
+  grid-area: tree;
+}
+
+.docs .toc {
+  grid-area: toc;
+}
+
+.docs .doc {
+  grid-area: main;
+  min-width: 0;
+  max-width: var(--measure);
+  padding: 44px 0 72px;
+  line-height: 1.65;
+}
+
+.docs .tree,
+.docs .toc {
+  position: sticky;
+  top: 0;
+  max-height: 100vh;
+  overflow-y: auto;
+  padding: 28px 0 40px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.docs .toc {
+  padding-top: 32px;
+}
+
+/* A 1px line in the rule colour closes the tree on the right. */
+.docs .tree {
+  padding-right: 20px;
+  border-right: 1px solid var(--rule);
+}
+
+.docs ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docs .tg {
+  margin: 0 0 22px;
+}
+
+.docs .tree-top {
+  margin-bottom: 22px;
+}
+
+/* The title of a group and of the outline: 13px, --muted on --bg (5.07 light, 6.93 dark). */
+.docs .tg-h {
+  margin: 0 0 6px;
+  padding-left: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+/* A row of the tree or of the outline: at least 32px high. The current one has a 2px accent bar on its left edge, weight 500 and the --surface ground, so it does not rest on colour. */
+.docs .tree a,
+.docs .toc a {
+  display: block;
+  padding: 7px 10px;
+  border-left: 2px solid transparent;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+/* An entry whose page is not built yet: plain text on the same row, in --muted (5.07 light, 6.93 dark on --bg), no link and so not in the focus order. */
+.docs .tree .off {
+  display: block;
+  padding: 7px 10px;
+  border-left: 2px solid transparent;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.docs .tree a:hover,
+.docs .toc a:hover {
+  text-decoration: underline;
+}
+
+.docs .tree a[aria-current="page"],
+.docs .toc a[aria-current="true"] {
+  border-left-color: var(--accent);
+  background: var(--surface);
+  font-weight: 500;
+}
+
+.docs .tree a.mono {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 13.5px;
+}
+
+.docs .toc .l3 a {
+  padding-left: 24px;
+  color: var(--muted);
+}
+
+.docs .toc .l4 a {
+  padding-left: 38px;
+  color: var(--muted);
+}
+
+.docs .toc .l3 a[aria-current="true"],
+.docs .toc .l4 a[aria-current="true"] {
+  color: var(--ink);
+}
+
+/* The tag of a page that exists in English only, seen from the Turkish tree. */
+.docs .tree .tag {
+  margin-left: 8px;
+  padding: 2px 4px;
+  border: 1px solid var(--rule);
+  color: var(--muted);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  vertical-align: 1px;
+}
+
+/* ---- the text: the title, the provenance row, the headings, the running text ---- */
+.docs .synced {
+  max-width: none;
+  padding: 0;
+}
+
+.docs .synced h1 {
+  margin: 0 0 10px;
+  font-size: clamp(30px, 5.4vw, 44px);
+  line-height: 1.12;
+  letter-spacing: -0.005em;
+  overflow-wrap: anywhere;
+}
+
+.docs .synced h2 {
+  margin: 2.1em 0 0.6em;
+  padding-top: 1.1em;
+  border-top: 1px solid var(--rule);
+  font-size: clamp(26px, 3.6vw, 32px);
+  line-height: 1.2;
+  letter-spacing: normal;
+}
+
+.docs .synced h3,
+.docs .synced h4,
+.docs .synced h5,
+.docs .synced h6 {
+  margin: 1.8em 0 0.5em;
+  font-family: "Stack Sans Text", system-ui, sans-serif;
+  font-weight: 500;
+}
+
+.docs .synced h3 {
+  font-size: 20px;
+  line-height: 1.35;
+}
+
+.docs .synced h4,
+.docs .synced h5,
+.docs .synced h6 {
+  font-size: 17px;
+  line-height: 1.4;
+}
+
+.docs .synced h2,
+.docs .synced h3,
+.docs .synced h4 {
+  position: relative;
+  scroll-margin-top: 16px;
+}
+
+.docs .synced p {
+  margin: 0 0 1.05em;
+}
+
+.docs .synced ul,
+.docs .synced ol {
+  margin: 0 0 1.05em;
+  padding-left: 1.35em;
+}
+
+.docs .synced ul {
+  list-style: disc;
+}
+
+.docs .synced li {
+  margin: 0.3em 0;
+}
+
+.docs .synced li > ul,
+.docs .synced li > ol {
+  margin: 0.3em 0 0.5em;
+}
+
+.docs .synced a {
+  text-decoration-color: var(--rule);
+}
+
+.docs .synced a:hover {
+  text-decoration-color: currentColor;
+}
+
+.docs .synced strong {
+  font-weight: 500;
+}
+
+.docs .synced blockquote {
+  margin: 0 0 1.05em;
+  padding: 2px 0 2px 18px;
+  border-left: 2px solid var(--rule);
+  color: var(--muted);
+}
+
+.docs .synced hr {
+  margin: 2em 0;
+  border: 0;
+  border-top: 1px solid var(--rule);
+}
+
+/* The anchor after a heading: hidden at rest, shown on hover of the heading and on keyboard focus of the link (an opacity rule only, so no motion). */
+.docs .synced .h-a {
+  margin-left: 10px;
+  color: var(--muted);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1;
+  text-decoration: none;
+  opacity: 0;
+}
+
+.docs .synced h2:hover .h-a,
+.docs .synced h3:hover .h-a,
+.docs .synced h4:hover .h-a,
+.docs .synced .h-a:focus-visible {
+  opacity: 1;
+}
+
+/* ---- inline code: the --code-bg ground, 0.88em, --ink; the code inside a block has none of it ---- */
+.docs .synced code {
+  padding: 1px 5px;
+  background: var(--code-bg);
+  color: var(--ink);
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+
+/* ---- a code block: a box on the --install-bg ground with the copy button in its top right corner; the right padding keeps the first line clear of it ---- */
+.docs .code {
+  position: relative;
+  max-width: 100%;
+  margin: 0 0 1.3em;
+  border: 1px solid var(--rule);
+  background: var(--install-bg);
+}
+
+.docs .code pre {
+  margin: 0;
+  padding: 14px 88px 14px 14px;
+  background: none;
+  overflow-x: auto;
+  font-size: 13.5px;
+  line-height: 1.7;
+  tab-size: 2;
+}
+
+.docs .code pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+  overflow-wrap: normal;
+}
+
+/* The copy button (.copy of components.css stays hidden until the js class): 44 high and at least 44 wide (12 px of side padding, so the text of either language fits), a --rule border on its left and bottom edges. After a copy it shows a check mark only. */
+.docs .code .copy {
+  position: absolute;
+  top: 0;
+  right: 0;
+  justify-content: center;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--install-bg);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.docs .code .copy:hover {
+  background: var(--surface);
+}
+
+.docs .code .copy.done {
+  font-size: 0;
+}
+
+.docs .code .copy.done::after {
+  content: "\2713";
+  font-size: 14px;
+}
+
+/* ---- a table: a box that scrolls sideways, the header row on --surface, cells 9 to 14ch wide ---- */
+.docs .scroll {
+  max-width: 100%;
+  margin: 0 0 1.4em;
+  border: 1px solid var(--rule);
+  overflow-x: auto;
+}
+
+.docs .scroll table {
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.docs .scroll th,
+.docs .scroll td {
+  min-width: 9ch;
+  max-width: 14ch;
+  padding: 9px 14px;
+  border-top: 0;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.docs .scroll th {
+  background: var(--surface);
+  font-weight: 500;
+}
+
+.docs .scroll tr:last-child td {
+  border-bottom: 0;
+}
+
+/* ---- the foot of a page: the source and Markdown links, then the page before and the page after ---- */
+.docs .pagefoot {
+  margin-top: 56px;
+  padding-top: 18px;
+  border-top: 1px solid var(--rule);
+  font-size: 15px;
+}
+
+.docs .srcline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 28px;
+  margin: 0 0 22px;
+}
+
+.docs .srcline a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.docs .pn {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+
+.docs .pn a {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--rule);
+  text-decoration: none;
+}
+
+.docs .pn a:hover {
+  border-color: var(--ink);
+}
+
+.docs .pn .prev {
+  grid-column: 1;
+}
+
+.docs .pn .next {
+  grid-column: 2;
+  text-align: right;
+}
+
+.docs .pn-l {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.docs .pn-t {
+  font-weight: 500;
+}
+
+/* ---- the focus ring of the regions the base rule does not reach: the code block, the table box and the summary of a folded section ---- */
+.docs [tabindex="0"]:focus-visible,
+.docs summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* ---- from 1180px the three columns; below it the outline is a panel behind a button ---- */
+@media (max-width: 1179px) {
+  .docs {
+    grid-template-columns: 240px minmax(0, var(--measure));
+    grid-template-areas:
+      "tree mbar"
+      "tree toc"
+      "tree main";
+    column-gap: 36px;
+  }
+
+  html.js .docs .mbar {
+    display: flex;
+    gap: 10px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .docs .mbtn[data-menu="tree"] {
+    display: none;
+  }
+
+  .docs .toc {
+    position: static;
+    max-height: none;
+    padding: 24px 0 0;
+    margin-bottom: -14px;
+  }
+
+  .docs .toc ul {
+    columns: 2;
+    column-gap: 24px;
+  }
+
+  .docs .toc li {
+    break-inside: avoid;
+  }
+
+  .docs .doc {
+    padding-top: 30px;
+  }
+
+  html.js .docs .toc {
+    display: none;
+  }
+
+  html.js .docs .toc.open {
+    display: block;
+    max-height: 70vh;
+    overflow-y: auto;
+  }
+}
+
+/* ---- the menu buttons of the phone: "Docs" and "On this page", each with a plus or a minus ---- */
+.docs .mbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink);
+  font-family: "Stack Sans Text", system-ui, sans-serif;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.docs .mbtn::after {
+  content: "+";
+  color: var(--muted);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 15px;
+}
+
+.docs .mbtn[aria-expanded="true"]::after {
+  content: "\2212";
+}
+
+.docs .mbtn:hover {
+  border-color: var(--ink);
+}
+
+/* ---- one column: the buttons, then the open panels, then the text ---- */
+@media (max-width: 819px) {
+  .docs {
+    display: block;
+  }
+
+  .docs .tree {
+    position: static;
+    max-height: none;
+    padding: 18px 0 8px;
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .docs .toc {
+    padding: 16px 0 4px;
+    margin-bottom: 0;
+  }
+
+  .docs .toc ul {
+    columns: 1;
+  }
+
+  html.js .docs .tree {
+    display: none;
+  }
+
+  html.js .docs .tree.open {
+    display: block;
+    max-height: 70vh;
+    overflow-y: auto;
+  }
+
+  html.js .docs .mbtn[data-menu="tree"] {
+    display: inline-flex;
+  }
+
+  .docs .doc {
+    padding: 26px 0 56px;
+  }
+
+  .docs .pn {
+    grid-template-columns: 1fr;
+  }
+
+  .docs .pn .prev,
+  .docs .pn .next {
+    grid-column: 1;
+    text-align: left;
+  }
+
+  .docs .code pre {
+    font-size: 13px;
+  }
+}
+
+/* ---- below 720px a block of commands (the fence words sh, bash, shell and console) wraps; every other block scrolls sideways ---- */
+@media (max-width: 720px) {
+  .docs .code-wrap pre,
+  .docs .code-wrap pre code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}

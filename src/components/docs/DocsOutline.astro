@@ -1,0 +1,21 @@
+---
+// The outline of a docs page (TASK-053, DESIGN-docs "Page structure"): a named `nav` listing the headings of level 2 to 4 of the page, from the headings the manifest keeps on
+// the entry; the third and fourth level are indented. The layout leaves it out, with its menu button, when the page has none. docs.js marks the heading in view with
+// `aria-current="true"`. Its rules are in src/styles/docs.css (imported by Base.astro, so the build keeps one stylesheet).
+import { docsText } from '../../lib/docs-nav.ts';
+import type { SyncedEntry } from '../../lib/synced.ts';
+
+interface Props {
+  entry: SyncedEntry;
+}
+
+const { entry } = Astro.props;
+const text = docsText(entry.lang);
+---
+
+<nav id="toc" class="toc" aria-label={text.outlineName}>
+  <p class="tg-h">{text.outlineName}</p>
+  <ul>
+    {entry.headings.map((heading) => <li class={`l${heading.depth}`}><a href={`#${heading.id}`}>{heading.text}</a></li>)}
+  </ul>
+</nav>

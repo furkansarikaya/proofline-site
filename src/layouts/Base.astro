@@ -7,6 +7,7 @@ import '../styles/home.css';
 import '../styles/get-started.css';
 import '../styles/contact.css';
 import '../styles/docs-synced.css';
+import '../styles/docs.css';
 import Footer from '../components/marketing/Footer.astro';
 import Header from '../components/marketing/Header.astro';
 import { buildHead } from '../lib/meta.ts';
@@ -31,8 +32,10 @@ const head = buildHead({ page: path, lang, title, lead });
 const links = alternates(path);
 // The indexing switch (src/lib/indexing.ts) decides the robots meta, the canonical link and the verification metas.
 const canonical = canonicalFor(path);
-// A page that passes `source` gets the build warning from here; the Turkish guides do not: src/lib/synced.ts checks them once and SyncedPage.astro places their note
-// above the H1 inside the one `main` slot, so this layout needs no note slot.
+// Three named slots stay empty on every page of the site and print nothing (TASK-053): head (the docs pages put their one script there), top (the skip link of the
+// docs pages, before the header) and shell (the docs layout replaces the one main element with its columns; without it the page holds the main element and the default slot as before).
+// A page that passes the source prop gets the build warning from here; the Turkish guides do not: src/lib/synced.ts checks them once and SyncedPage.astro places their note
+// above the H1 inside the one main slot, so this layout needs no note slot.
 if (source) checkStale(path, source);
 ---
 
@@ -50,13 +53,15 @@ if (source) checkStale(path, source);
     <meta property="og:image:alt" content={head.ogImageAlt} />
     {indexing.verification.map((v) => verificationMeta(v)).filter((tag) => tag !== null).map((tag) => <Fragment set:html={tag} />)}
     {controlsScript(path) && <script is:inline src="/assets/controls.js"></script>}
+    <slot name="head" />
     {canonical && <link rel="canonical" href={canonical} />}
     {links.map((link) => <link rel="alternate" hreflang={link.hreflang} href={link.href} />)}
     {head.jsonLd && <script type="application/ld+json" is:inline set:html={head.jsonLd}></script>}
   </head>
   <body>
+    <slot name="top" />
     <Header path={path} />
-    <main><slot /></main>
+    <slot name="shell"><main><slot /></main></slot>
     <Footer lang={lang} bilingual={path === NOT_FOUND} />
   </body>
 </html>

@@ -1,0 +1,14 @@
+---
+// The provenance row of a docs page (TASK-053, FR-12, DESIGN-docs "Provenance"): "Taken from proofline <tag>", the 7 characters of the commit when the pin has no tag, never
+// a blob id or the whole commit. It stays the element right after the H1 (SyncedPage.astro places it there). Its rule is the class "taken" in src/styles/docs-synced.css.
+import { provenance } from '../../lib/docs-nav.ts';
+import type { SyncedEntry } from '../../lib/synced.ts';
+
+interface Props {
+  entry: SyncedEntry;
+}
+
+const { entry } = Astro.props;
+---
+
+<p class="taken">{provenance(entry)}</p>

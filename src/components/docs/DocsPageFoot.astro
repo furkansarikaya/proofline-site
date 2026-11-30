@@ -1,0 +1,27 @@
+---
+// The foot of a docs page (TASK-053, DESIGN-docs "Provenance" and "Layout rules"): the two text links "Edit source" and "Markdown version", then the page before and the page
+// after as two bordered links, a small label over the title and no arrow. The first page has no previous link and the last has no next link. The links come from
+// src/lib/docs-nav.ts. Its rules are in src/styles/docs.css (imported by Base.astro, so the build keeps one stylesheet).
+import { docsText, footLinks, neighbours } from '../../lib/docs-nav.ts';
+import { syncedSite } from '../../lib/synced.ts';
+import type { SyncedEntry } from '../../lib/synced.ts';
+
+interface Props {
+  entry: SyncedEntry;
+}
+
+const { entry } = Astro.props;
+const text = docsText(entry.lang);
+const links = footLinks(entry);
+const { prev, next } = neighbours(syncedSite(), entry.lang, entry.address);
+---
+
+<div class="pagefoot">
+  <p class="srcline"><a href={links.edit} rel="noopener">{text.edit}</a><a href={links.markdown}>{text.markdown}</a></p>
+  {(prev !== null || next !== null) && (
+    <div class="pn">
+      {prev !== null && <a class="prev" href={prev.href} lang={prev.english ? 'en' : undefined}><span class="pn-l">{text.previous}</span><span class="pn-t">{prev.title}</span></a>}
+      {next !== null && <a class="next" href={next.href} lang={next.english ? 'en' : undefined}><span class="pn-l">{text.next}</span><span class="pn-t">{next.title}</span></a>}
+    </div>
+  )}
+</div>
