@@ -44,8 +44,12 @@ describe('translation index', () => {
   });
 
   it('pages without a pair hold no alternates and the language comes from the address', () => {
-    for (const page of ['/404.html', '/unpaired/', '/docs/', '/tr/orphan/']) {
+    for (const page of ['/404.html', '/unpaired/', '/docs/skills/', '/docs/daily-use/', '/tr/orphan/']) {
       assert.deepEqual(alternates(page), [], `${page} has no pair, so no hreflang`);
+    }
+    // The docs index pair is registered (TASK-054): both addresses list each other, with x-default on the English one.
+    for (const page of ['/docs/', '/tr/docs/']) {
+      assert.deepEqual(alternates(page).map((a) => [a.hreflang, a.href]), [['en', `${ORIGIN}/docs/`], ['tr', `${ORIGIN}/tr/docs/`], ['x-default', `${ORIGIN}/docs/`]], `${page} is paired`);
     }
     assert.equal(langOf('/'), 'en');
     assert.equal(langOf('/docs/'), 'en');
@@ -59,7 +63,9 @@ describe('translation index', () => {
   it('switcherTarget covers a pair, an unpaired docs page and another unpaired page', () => {
     assert.deepEqual(switcherTarget('/'), { href: '/tr/', lang: 'tr', translated: true });
     assert.deepEqual(switcherTarget('/tr/'), { href: '/', lang: 'en', translated: true });
-    assert.deepEqual(switcherTarget('/docs/'), { href: '/tr/docs/', lang: 'tr', translated: false });
+    assert.deepEqual(switcherTarget('/docs/'), { href: '/tr/docs/', lang: 'tr', translated: true }, 'the docs index is paired (TASK-054)');
+    assert.deepEqual(switcherTarget('/tr/docs/'), { href: '/docs/', lang: 'en', translated: true });
+    assert.deepEqual(switcherTarget('/docs/skills/'), { href: '/tr/docs/', lang: 'tr', translated: false }, 'the catalogue has no Turkish page');
     assert.deepEqual(switcherTarget('/docs/daily-use/'), { href: '/tr/docs/', lang: 'tr', translated: false });
     assert.deepEqual(switcherTarget('/pricing/'), { href: '/tr/', lang: 'tr', translated: false });
     assert.deepEqual(switcherTarget('/404.html'), { href: '/tr/', lang: 'tr', translated: false });

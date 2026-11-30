@@ -20,6 +20,8 @@ const dist = join(root, 'dist');
 // The synced pages (TASK-052): the html file of every route of the committed lock, so no count is typed here.
 const SYNCED = syncedRoutes(JSON.parse(readFileSync(join(root, 'sync', 'lock.json'), 'utf8'))).map((address) => `${address.slice(1)}index.html`);
 const PAGES = ['index.html', 'tr/index.html', '404.html', 'get-started/index.html', 'tr/baslarken/index.html', 'claude-code-and-codex/index.html', 'tr/claude-code-ve-codex/index.html', 'contact/index.html', 'tr/iletisim/index.html'];
+// The docs home pages and the catalogue (TASK-054): site-written pages on the docs layout, so each holds the docs script and nothing else, like a synced page.
+const DOCS_PAGES = ['docs/index.html', 'tr/docs/index.html', 'docs/skills/index.html'];
 // The script rule (TASK-005, TASK-021, TASK-023, TASK-026): the two home pages hold the JSON-LD block and the controls script, the two get-started pages, the two Claude Code and Codex pages
 // and the two contact pages hold the controls script only (the header theme button needs it), named by address and never by a pattern; every other page holds no script.
 const HOMES = { 'index.html': 'en', 'tr/index.html': 'tr' };
@@ -261,8 +263,8 @@ function closedEnv() {
  * is `head > script[src="/assets/controls.js"]`, without async, defer, type, nomodule, integrity or crossorigin and without a body.
  */
 function assertScripts(rel, $) {
-  if (SYNCED.includes(rel)) {
-    // A synced page (TASK-053, AC-22) holds the docs script and nothing else: `head > script[src="/assets/docs.js"]`, with no async, defer, type, nomodule, integrity or
+  if (SYNCED.includes(rel) || DOCS_PAGES.includes(rel)) {
+    // A synced page (TASK-053, AC-22) and a docs home page or the catalogue (TASK-054) holds the docs script and nothing else: `head > script[src="/assets/docs.js"]`, with no async, defer, type, nomodule, integrity or
     // crossorigin attribute and no body; it holds no controls script and no JSON-LD block.
     assert.equal($('script').length, 1, `${rel} holds the docs script only`);
     const docs = $('head > script[src="/assets/docs.js"]');
@@ -308,7 +310,7 @@ describe('built site', () => {
     assert.equal(build.status, 0, `npm run build must exit 0: ${build.stderr.slice(-400)}`);
     const html = walk(dist).filter((f) => f.endsWith('.html'));
     assert.ok(SYNCED.length > 0, 'the lock holds synced pages');
-    assert.deepEqual(html, [...PAGES, ...SYNCED].sort());
+    assert.deepEqual(html, [...PAGES, ...DOCS_PAGES, ...SYNCED].sort());
     // The page list itself: a build without a contact page, or with a page that is not listed, is told apart from the list.
     assert.ok(html.includes('contact/index.html') && html.includes('tr/iletisim/index.html'), 'both contact pages are in the build');
     assert.notDeepEqual(html.filter((rel) => rel !== 'contact/index.html'), html, 'a build without the English contact page differs from the list');
@@ -509,10 +511,11 @@ describe('built site', () => {
 
   it('pages without a pair hold no hreflang and every html lang matches its address', () => {
     assert.equal(page('404.html')('link[hreflang]').length, 0, '404.html holds 0 hreflang tags');
-    const PAIRED = ['index.html', 'tr/index.html', 'get-started/index.html', 'tr/baslarken/index.html', 'claude-code-and-codex/index.html', 'tr/claude-code-ve-codex/index.html', 'contact/index.html', 'tr/iletisim/index.html'];
+    const PAIRED = ['index.html', 'tr/index.html', 'get-started/index.html', 'tr/baslarken/index.html', 'claude-code-and-codex/index.html', 'tr/claude-code-ve-codex/index.html', 'contact/index.html', 'tr/iletisim/index.html', 'docs/index.html', 'tr/docs/index.html'];
     for (const rel of PAIRED) assert.equal(page(rel)('link[hreflang]').length, 3, `${rel} is paired, so it holds the three tags`);
     const files = walk(dist).filter((f) => f.endsWith('.html'));
-    assert.equal(files.length, PAIRED.length + 1 + SYNCED.length, 'every built page but the 404 page and the synced pages is paired');
+    assert.equal(files.length, PAIRED.length + 1 + 1 + SYNCED.length, 'every built page but the 404 page, the catalogue and the synced pages is paired');
+    assert.equal(page('docs/skills/index.html')('link[hreflang]').length, 0, 'the catalogue has no Turkish page, so it holds no hreflang tag');
     // The synced pages carry hreflang only where a Turkish header pairs them: the two English and the two Turkish guides (3 tags each), no other synced page.
     const tagged = SYNCED.filter((rel) => page(rel)('link[hreflang]').length > 0);
     assert.equal(tagged.length, 4, `exactly four synced pages are paired: ${tagged.join(', ')}`);
@@ -524,13 +527,13 @@ describe('built site', () => {
   });
 
   it('closed mode: robots meta on every page, Disallow in robots.txt, no sitemap', () => {
-    for (const rel of PAGES) {
+    for (const rel of [...PAGES, ...DOCS_PAGES]) {
       const $ = page(rel);
       assert.ok($, `${rel} is built`);
       assert.equal($('meta[name="robots"]').length, 1, `${rel} has exactly one robots meta`);
       assert.equal($('meta[name="robots"]').attr('content'), 'noindex, nofollow');
     }
-    for (const rel of PAGES) assert.equal(page(rel)('link[rel="canonical"]').length, 0, `${rel} holds no canonical link`);
+    for (const rel of [...PAGES, ...DOCS_PAGES]) assert.equal(page(rel)('link[rel="canonical"]').length, 0, `${rel} holds no canonical link`);
     const lines = read('dist/robots.txt').split('\n').map((l) => l.trim());
     assert.ok(lines.includes('Disallow: /'), 'dist/robots.txt holds Disallow: /');
     assert.deepEqual(lines.filter((l) => l !== ''), ['User-agent: *', 'Disallow: /'], 'dist/robots.txt holds exactly the two closed lines');

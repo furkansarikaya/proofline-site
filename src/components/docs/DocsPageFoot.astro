@@ -14,9 +14,11 @@ const { entry } = Astro.props;
 const text = docsText(entry.lang);
 const links = footLinks(entry);
 const { prev, next } = neighbours(syncedSite(), entry.lang, entry.address);
+// A page with no source file (the docs home pages and the catalogue, TASK-054) has an empty path and no foot: its edit link would point at a file that does not exist.
+const hasSource = entry.path !== '';
 ---
 
-<div class="pagefoot">
+{hasSource && <div class="pagefoot">
   <p class="srcline"><a href={links.edit} rel="noopener">{text.edit}</a><a href={links.markdown}>{text.markdown}</a></p>
   {(prev !== null || next !== null) && (
     <div class="pn">
@@ -24,4 +26,4 @@ const { prev, next } = neighbours(syncedSite(), entry.lang, entry.address);
       {next !== null && <a class="next" href={next.href} lang={next.english ? 'en' : undefined}><span class="pn-l">{text.next}</span><span class="pn-t">{next.title}</span></a>}
     </div>
   )}
-</div>
+</div>}

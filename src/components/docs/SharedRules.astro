@@ -1,0 +1,22 @@
+---
+// The folded block of shared rules of a skill page (TASK-054, GH-45, AC-9, DESIGN-docs "Copy" and "Accessibility"): the section from the source heading Shared rules (proofline) to
+// the next heading of level 2 becomes a native details element, closed by default. The heading keeps its source id inside the summary (no anchor link there), with the note
+// that the same text is in every skill. The transform cannot emit a details element (its allowlist has none, ADR 0003 point 5), so this component wraps its html; the html
+// inside is the transform output unchanged. It opens with Enter or Space with no script. Its rules are in src/styles/docs.css (imported by Base.astro).
+import { SKILL_TEXT } from '../../lib/skill-meta.ts';
+import type { SharedRules } from '../../lib/skill-meta.ts';
+import type { Lang } from '../../lib/meta.ts';
+
+interface Props {
+  shared: SharedRules;
+  lang: Lang;
+}
+
+const { shared, lang } = Astro.props;
+const text = SKILL_TEXT[lang];
+---
+
+<details class="shared">
+  <summary><h2 id={shared.id}>{text.shared}</h2><span class="sn">{text.sharedNote}</span></summary>
+  <div class="shared-body"><Fragment set:html={shared.html} /></div>
+</details>

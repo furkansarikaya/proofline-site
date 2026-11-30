@@ -222,7 +222,7 @@ describe('Turkish guides', () => {
 // ---- AC-6 -----------------------------------------------------------------------------------------------------------------------------------------------
 
 describe('guide pairs', () => {
-  it('guide pairs come from the headers and only four synced pages carry hreflang', { timeout: 900000 }, () => {
+  it('guide pairs come from the headers and only four synced pages and the two docs indexes carry hreflang', { timeout: 900000 }, () => {
     const { out } = real();
     const pairs = turkishPaths.map(pairOf);
     assert.equal(pairs.length, 2);
@@ -241,7 +241,8 @@ describe('guide pairs', () => {
     for (const name of ['concepts', 'skills', 'proof', 'limits']) assert.ok(!existsSync(join(out, 'tr', 'docs', name)), `no Turkish ${name} address`);
     const carrying = files.filter((file) => file.endsWith('.html') && /^(?:tr\/)?docs\//.test(file)
       && htmlOf(out, `/${file.slice(0, -'index.html'.length)}`)('link[rel="alternate"][hreflang]').length > 0).map((file) => `/${file.slice(0, -'index.html'.length)}`);
-    assert.deepEqual(carrying, pairs.flatMap((pair) => [pair.en, pair.tr]).sort(), 'the synced pages that carry hreflang are exactly the four guide pages');
+    // The two docs indexes (TASK-054) are paired by the typed docs pair, the four guide pages by the headers; no other page under the docs carries hreflang.
+    assert.deepEqual([...carrying].sort(), [...pairs.flatMap((pair) => [pair.en, pair.tr]), '/docs/', '/tr/docs/'].sort(), 'the pages under the docs that carry hreflang are exactly the four guide pages and the two docs indexes');
 
     // the registered index: the pairs of the headers, the typed pairs untouched, an unpaired page leads to the Turkish docs home
     const site = syncedSite();
@@ -267,22 +268,29 @@ describe('guide pairs', () => {
 
   it('no built page links to a missing /tr/docs/', { timeout: 900000 }, () => {
     const { out } = real();
-    assert.ok(!existsSync(join(out, 'tr', 'docs', 'index.html')), 'the Turkish docs home is not built by this task');
+    assert.ok(existsSync(join(out, 'tr', 'docs', 'index.html')), 'the Turkish docs home is built (TASK-054), so the links to it have a target');
     const pairs = new Set(turkishPaths.map(pairOf).flatMap((pair) => [pair.en, pair.tr]));
     const languageLink = (address) => htmlOf(out, address)('a#b-lang');
     for (const file of walk(out).filter((name) => name.endsWith('.html') && /^(?:tr\/)?docs\//.test(name))) {
       const address = `/${file.slice(0, -'index.html'.length)}`;
       const $ = htmlOf(out, address);
       const hrefs = $('[href]').toArray().map((el) => el.attribs.href);
-      assert.ok(!hrefs.some((href) => /^\/tr\/docs\/?$/.test(href)), `${address}: no link to the missing /tr/docs/`);
-      if (pairs.has(address)) assert.equal(languageLink(address).length, 1, `${address}: a paired page keeps its language link`);
-      else assert.equal(languageLink(address).length, 0, `${address}: an unpaired page prints no language link while its target is missing`);
+      for (const href of hrefs.filter((value) => /^\/tr\/docs\/?$/.test(value))) assert.ok(existsSync(join(out, href.slice(1), 'index.html')), `${address}: the link to ${href} has a built target`);
+      // Every docs page prints its language link now: a paired page leads to its pair, an unpaired English page to the Turkish docs home, which is built.
+      assert.equal(languageLink(address).length, 1, `${address}: the language link is printed`);
+      assert.ok(existsSync(join(out, languageLink(address).attr('href').slice(1), 'index.html')), `${address}: the language link leads to a built page`);
+      if (!pairs.has(address) && address.startsWith('/docs/') && address !== '/docs/') assert.equal(languageLink(address).attr('href'), '/tr/docs/', `${address}: an unpaired English page leads to the Turkish docs home`);
     }
     const pair = turkishPaths.map(pairOf)[0];
     assert.equal(languageLink(pair.en).attr('href'), pair.tr, 'the English guide links to its Turkish pair');
     assert.equal(languageLink(pair.tr).attr('href'), pair.en, 'and back');
     assert.deepEqual(switcherTarget('/docs/concepts/workflow/'), { href: '/tr/docs/', lang: 'tr', translated: false }, 'switcherTarget is unchanged');
 
+    // while the target is not built the link is left out: a fixture site with no page at /tr/docs/
+    const bare = build(fixtureProject(fixtureFiles('fresh')));
+    assert.equal(bare.status, 0, `the build exits 0: ${bare.output.slice(-600)}`);
+    assert.equal(htmlOf(bare.out, '/docs/concepts/workflow/')('a#b-lang').length, 0, 'an unpaired page prints no language link while its target is missing');
+    assert.ok(!htmlOf(bare.out, '/docs/concepts/workflow/')('[href]').toArray().some((el) => /^\/tr\/docs\/?$/.test(el.attribs.href)), 'and no page links to the missing /tr/docs/');
     // once the target is built the link is printed: a fixture site with a page at /tr/docs/
     const dir = fixtureProject(fixtureFiles('fresh'));
     put(join(dir, 'src', 'pages', 'tr', 'docs', 'index.astro'), "---\nimport Base from '../../../layouts/Base.astro';\n---\n<Base path=\"/tr/docs/\" title={{ kind: 'site', text: 'Belgeler' }} lead=\"The Turkish docs home of the fixture, added only to prove the language link.\"><h1>Belgeler</h1></Base>\n");

@@ -796,15 +796,15 @@ it('agents page: the Turkish page is Turkish prose with English only in command 
     assert.deepEqual($('h2').toArray().map((el) => squash($(el).text())), HEADINGS.tr, `${label}: the headings`);
     // The interface text is Turkish: the menu words, the language link and the skip of the layout carry the Turkish words.
     const menuWords = (copy) => copy('header nav a').toArray().map((a) => squash(copy(a).text()));
-    assert.deepEqual(menuWords($), ['Ana sayfa', 'Başlarken', 'Claude Code ve Codex', 'İletişim'], `${label}: the menu is Turkish`);
+    assert.deepEqual(menuWords($), ['Ana sayfa', 'Başlarken', 'Belgeler', 'Claude Code ve Codex', 'İletişim'], `${label}: the menu is Turkish`);
     // The rule itself (TASK-026): the old three-label menu, a menu without the Contact entry and a menu with Contact first are not the menu of the page.
     const withoutContact = load($.html());
     withoutContact('header nav li').last().remove();
-    assert.deepEqual(menuWords(withoutContact), ['Ana sayfa', 'Başlarken', 'Claude Code ve Codex'], `${label}: the old three-label menu is what the page would show without the entry`);
-    assert.notDeepEqual(menuWords(withoutContact), ['Ana sayfa', 'Başlarken', 'Claude Code ve Codex', 'İletişim'], `${label}: a header without the Contact entry is found`);
+    assert.deepEqual(menuWords(withoutContact), ['Ana sayfa', 'Başlarken', 'Belgeler', 'Claude Code ve Codex'], `${label}: the old three-label menu is what the page would show without the entry`);
+    assert.notDeepEqual(menuWords(withoutContact), ['Ana sayfa', 'Başlarken', 'Belgeler', 'Claude Code ve Codex', 'İletişim'], `${label}: a header without the Contact entry is found`);
     const contactFirst = load($.html());
     contactFirst('header nav li').first().before(contactFirst('header nav li').last());
-    assert.notDeepEqual(menuWords(contactFirst), ['Ana sayfa', 'Başlarken', 'Claude Code ve Codex', 'İletişim'], `${label}: a header with Contact first is found`);
+    assert.notDeepEqual(menuWords(contactFirst), ['Ana sayfa', 'Başlarken', 'Belgeler', 'Claude Code ve Codex', 'İletişim'], `${label}: a header with Contact first is found`);
   }
   // The Turkish page is not the English text with Turkish headings.
   const en = frontmatterOf('en');

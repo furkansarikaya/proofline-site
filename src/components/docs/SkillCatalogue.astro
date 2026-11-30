@@ -1,0 +1,18 @@
+---
+// The skill catalogue (TASK-054, GH-45, AC-7, DESIGN-docs "Layout rules" bullet "Catalogue"): one definition list with one row for each skill, the name in the monospace face as a
+// link to its page and the first sentence of its description. No group heading, no card, no icon: the sources do not agree on a role, so there is nothing to group by. The rows
+// come from src/lib/docs-home.ts (read from the lock); a lock with no skill prints no list. Its rules are in src/styles/docs.css (imported by Base.astro).
+import type { CatalogueRow } from '../../lib/docs-home.ts';
+
+interface Props {
+  rows: readonly CatalogueRow[];
+}
+
+const { rows } = Astro.props;
+---
+
+{rows.length > 0 && (
+  <dl class="catalogue">
+    {rows.map((row) => <div class="row"><dt><a class="mono" href={row.address}>{row.name}</a></dt><dd>{row.sentence}</dd></div>)}
+  </dl>
+)}

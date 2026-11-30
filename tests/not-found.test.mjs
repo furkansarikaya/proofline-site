@@ -411,13 +411,15 @@ async function openRenderer() {
 }
 
 // The registered pair lists the page is rendered with: the real ones, the docs pair added, the docs pair first in the list, the docs pair alone, one half of the docs pair, no pair at all.
+// The docs pair is one of the real pairs since TASK-054, so the states that add or break it start from the real pairs without it.
+const WITHOUT_DOCS = PAIRS.filter((pair) => pair.en !== DOCS_PAIR.en);
 const STATES = {
   real: undefined,
-  docs: [...PAIRS, DOCS_PAIR],
-  docsFirst: [DOCS_PAIR, ...[...PAIRS].reverse()],
+  docs: [...WITHOUT_DOCS, DOCS_PAIR],
+  docsFirst: [DOCS_PAIR, ...[...WITHOUT_DOCS].reverse()],
   docsAlone: [DOCS_PAIR],
-  englishHalf: [...PAIRS, { en: '/docs/', tr: '/tr/other-docs/' }],
-  turkishHalf: [...PAIRS, { en: '/other-docs/', tr: '/tr/docs/' }],
+  englishHalf: [...WITHOUT_DOCS, { en: '/docs/', tr: '/tr/other-docs/' }],
+  turkishHalf: [...WITHOUT_DOCS, { en: '/other-docs/', tr: '/tr/docs/' }],
   none: [],
 };
 // The pair list each state registers (the real one for `real`), and whether it holds the docs pair.
@@ -535,7 +537,7 @@ it('not found: one English block and one Turkish block, each with its own lang a
 
 it('not found: the home links always point to existing targets and the docs links appear exactly when the docs pair is registered', () => {
   const $ = page('404.html');
-  // The real build links the two home pages, and the docs pages exactly when the docs pair is registered (today it is not); every target exists and the link check of the site passes on it.
+  // The real build links the two home pages, and the docs pages exactly when the docs pair is registered (today it is, TASK-054); every target exists and the link check of the site passes on it.
   const docsToday = HAS_DOCS.real;
   assert.deepEqual(linksOf($), { en: docsToday ? [HOME.en, DOCS.en] : [HOME.en], tr: docsToday ? [HOME.tr, DOCS.tr] : [HOME.tr] }, 'the real build holds the home links, and the docs links when the pair is registered');
   assert.deepEqual(linkProblems($, docsToday, built.outDir), []);
@@ -561,7 +563,7 @@ it('not found: the home links always point to existing targets and the docs link
   assert.ok(problems(($$) => $$('main [lang="tr"] a').text('Home'), false).length > 0, 'a wrong Turkish text is found');
   assert.ok(problems(($$) => $$('main [lang="en"]').append('<p><a href="/docs/">Docs</a></p>'), false).length > 0, 'a docs link without its pair is found');
   assert.ok(problems(($$) => $$('main [lang="en"] a').remove(), false).length > 0, 'a block without its home link is found');
-  assert.ok(problems(() => {}, true).length > 0, 'a missing docs link is found when the pair is registered');
+  assert.ok(problems(($) => $('main a[href^="/docs/"], main a[href^="/tr/docs/"]').remove(), true).length > 0, 'a missing docs link is found when the pair is registered');
   const homes = makeTempDir('proofline-site-');
   mkdirSync(join(homes, 'tr'), { recursive: true });
   writeFileSync(join(homes, 'index.html'), '<p>home</p>');
@@ -645,8 +647,12 @@ it('not found: the header has brand, menu, GitHub link and theme button and no l
     assert.equal(link.length, 1, `${path}: the language link is kept`);
     assert.equal(link.attr('href'), switcherTarget(path).href, `${path}: it goes to the other language`);
   }
-  // The docs homes are a later task (TASK-052): a page without a pair keeps its language link only when the target is built, and neither docs home is.
-  for (const path of ['/docs/', '/tr/docs/']) assert.equal(fragment(components.header[path])('a#b-lang').length, 0, `${path}: no language link while its target is not built`);
+  // The docs homes are built and paired (TASK-054): each keeps its language link, to the other docs home.
+  for (const path of ['/docs/', '/tr/docs/']) {
+    const link = fragment(components.header[path])('a#b-lang');
+    assert.equal(link.length, 1, `${path}: the language link is kept`);
+    assert.equal(link.attr('href'), switcherTarget(path).href, `${path}: it goes to the other docs home`);
+  }
   for (const path of Object.keys(components.header)) {
     assert.equal(fragment(components.header[path])('header a.brand').length, 1, `${path}: the brand is there`);
     assert.equal(fragment(components.header[path])('button#b-theme').length, 1, `${path}: the theme button is there`);
@@ -798,17 +804,18 @@ it('not found: notFoundLinks lists the home links always and the docs links only
   const both = { en: [home.en, docs.en], tr: [home.tr, docs.tr] };
   assert.deepEqual(DOCS_PAIR, { en: '/docs/', tr: '/tr/docs/' }, 'the docs pair is the pair of the two docs indexes');
   assert.deepEqual(notFoundLinks([]), homeOnly, 'no pair: the home links only');
-  assert.deepEqual(notFoundLinks(PAIRS), homeOnly, 'the real pairs hold no docs pair');
-  assert.deepEqual(notFoundLinks(), homeOnly, 'with no list it reads the registered pairs of the site');
-  assert.deepEqual(notFoundLinks([...PAIRS, DOCS_PAIR]), both, 'the docs pair added: home then docs, in both languages');
-  assert.deepEqual(notFoundLinks([DOCS_PAIR, ...PAIRS]), both, 'the docs pair first in the list: the order stays home then docs');
+  assert.deepEqual(notFoundLinks(PAIRS), both, 'the real pairs hold the docs pair (TASK-054): home then docs');
+  assert.deepEqual(notFoundLinks(), both, 'with no list it reads the registered pairs of the site');
+  assert.deepEqual(notFoundLinks(WITHOUT_DOCS), homeOnly, 'the real pairs without the docs pair: the home links only');
+  assert.deepEqual(notFoundLinks([...WITHOUT_DOCS, DOCS_PAIR]), both, 'the docs pair added: home then docs, in both languages');
+  assert.deepEqual(notFoundLinks([DOCS_PAIR, ...WITHOUT_DOCS]), both, 'the docs pair first in the list: the order stays home then docs');
   assert.deepEqual(notFoundLinks([DOCS_PAIR]), both, 'the docs pair alone: the home links are still listed');
   assert.deepEqual(notFoundLinks([{ en: '/docs/', tr: '/tr/other-docs/' }]), homeOnly, 'only the English address of the pair: no docs link');
   assert.deepEqual(notFoundLinks([{ en: '/other-docs/', tr: '/tr/docs/' }]), homeOnly, 'only the Turkish address of the pair: no docs link');
   assert.deepEqual(notFoundLinks([{ en: '/docs/', tr: '/tr/docs/' }, { en: '/docs/', tr: '/tr/guven/' }]), both, 'a later pair that shares one address does not hide the pair');
   assert.deepEqual(notFoundLinks([{ en: '/docs/guide/', tr: '/tr/docs/guide/' }]), homeOnly, 'a page under the docs is not the docs index');
   assert.deepEqual(notFoundLinks([{ en: '/trust/', tr: '/tr/docs/' }, { en: '/docs/', tr: '/tr/guven/' }]), homeOnly, 'the two addresses in two different pairs are not the docs pair');
-  const list = [...PAIRS, DOCS_PAIR];
+  const list = [...WITHOUT_DOCS, DOCS_PAIR];
   const copy = JSON.stringify(list);
   notFoundLinks(list);
   assert.equal(JSON.stringify(list), copy, 'the list is not changed');

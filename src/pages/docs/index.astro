@@ -1,0 +1,32 @@
+---
+// The docs home (TASK-054, GH-45, AC-1 to AC-4, ADR 0002 point 8): the way into every documentation page without a script. The title, one sentence about what the documents are, a
+// link to the llms.txt file, and four groups (guides, concepts, reference, skills), each a plain list of links in the order of the tree. Every list is read from the lock through
+// src/lib/docs-home.ts, so no count is typed; a group with no page is left out. The page has no source file, so the layout takes its title and lead from here and prints no page foot.
+import DocsLayout from '../../layouts/docs/DocsLayout.astro';
+import DocsProvenance from '../../components/docs/DocsProvenance.astro';
+import { LLMS, docsHomeGroups, docsPageEntry, homeHeadings, homeText } from '../../lib/docs-home.ts';
+import { syncedSite } from '../../lib/synced.ts';
+
+const site = syncedSite();
+const text = homeText('en');
+const groups = docsHomeGroups(site, 'en');
+const entry = docsPageEntry(site, { lang: 'en', address: '/docs/', h1: text.title, lead: text.sentence, headings: homeHeadings(groups) });
+---
+
+<DocsLayout entry={entry} own={{ title: text.title, lead: text.sentence }}>
+  <article class="synced">
+    <h1>{text.title}</h1>
+    <DocsProvenance entry={entry} />
+    <p>{text.sentence}</p>
+    <p><a class="mono" href={LLMS}>{LLMS}</a>{text.llms}</p>
+    {groups.map((group) => (
+      <Fragment>
+        <h2 id={group.id}>{group.title}</h2>
+        {group.catalogue !== null && <p><a href={group.catalogue.href}>{group.catalogue.label}</a></p>}
+        <ul class="home-list">
+          {group.links.map((link) => <li><a href={link.href} class={link.mono ? 'mono' : undefined}>{link.label}</a></li>)}
+        </ul>
+      </Fragment>
+    ))}
+  </article>
+</DocsLayout>

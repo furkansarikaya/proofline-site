@@ -55,12 +55,12 @@ const FOOTER = {
 };
 /** The header menu of each language, in order, with the new entry last (ADR 0010, DESIGN-marketing.md "Contact page"). */
 const MENU_HREFS = {
-  en: ['/', '/get-started/', '/claude-code-and-codex/', '/contact/'],
-  tr: ['/tr/', '/tr/baslarken/', '/tr/claude-code-ve-codex/', '/tr/iletisim/'],
+  en: ['/', '/get-started/', '/docs/', '/claude-code-and-codex/', '/contact/'],
+  tr: ['/tr/', '/tr/baslarken/', '/tr/docs/', '/tr/claude-code-ve-codex/', '/tr/iletisim/'],
 };
 const MENU_LABELS = {
-  en: ['Home', 'Get started', 'Claude Code + Codex', 'Contact'],
-  tr: ['Ana sayfa', 'Başlarken', 'Claude Code ve Codex', 'İletişim'],
+  en: ['Home', 'Get started', 'Docs', 'Claude Code + Codex', 'Contact'],
+  tr: ['Ana sayfa', 'Başlarken', 'Belgeler', 'Claude Code ve Codex', 'İletişim'],
 };
 /** The pages the menu rule is read on: the four site pages in both languages and the not-found page; every other built page is read as well. */
 const MENU_PAGES = ['index.html', 'tr/index.html', 'get-started/index.html', 'tr/baslarken/index.html', 'claude-code-and-codex/index.html', 'tr/claude-code-ve-codex/index.html', 'contact/index.html', 'tr/iletisim/index.html', '404.html'];
@@ -1774,17 +1774,16 @@ it('contact: the last menu item is Contact on every built page in its language a
     const $ = load(allHtml[rel]);
     assert.deepEqual(menuProblems(menuOf($), lang), [], `${rel}: the menu`);
     assert.equal($('header nav a').last().attr('href'), lang === 'tr' ? '/tr/iletisim/' : '/contact/', `${rel}: Contact is the last item`);
-    assert.equal($('header nav a').length, 4, `${rel}: four entries`);
+    assert.equal($('header nav a').length, 5, `${rel}: five entries`);
     // The entry is a plain item of the menu: the header controls follow it, in the order brand, menu, GitHub, language, theme.
     const controls = $('header a[href], header button').toArray().map((el) => el.attribs.id ?? el.attribs.class ?? 'menu');
-    // A synced page without a Turkish pair (TASK-052) prints its language link only when the target is built; the Turkish docs home is a later task, so it prints none.
-    const unpairedSynced = /^(?:tr\/)?docs\//.test(rel) && $('link[hreflang]').length === 0;
-    assert.deepEqual(controls.slice(-3), rel === '404.html' || unpairedSynced ? ['menu', 'b-gh', 'b-theme'] : ['b-gh', 'b-lang', 'b-theme'], `${rel}: the GitHub icon, the language link and the theme button come after the menu`);
+    // A synced page without a Turkish pair (TASK-052) prints its language link when the target is built; the Turkish docs home is built (TASK-054), so every docs page prints it.
+    assert.deepEqual(controls.slice(-3), rel === '404.html' ? ['menu', 'b-gh', 'b-theme'] : ['b-gh', 'b-lang', 'b-theme'], `${rel}: the GitHub icon, the language link and the theme button come after the menu`);
   }
   for (const [lang, , address] of PAGES) {
     assert.deepEqual(page(lang)('header nav a[aria-current="page"]').toArray().map((a) => a.attribs.href), [address], `${address}: the contact page marks its own entry`);
   }
-  // The module: the entry is appended last, on the site surface, and the real pairs list the four built entries; the fixed order holds with every pair registered.
+  // The module: the entry is appended last, on the site surface, and the real pairs list the five built entries (the docs pair is registered); the fixed order holds with every pair registered.
   assert.equal(MENU.length, 6, 'six entries');
   assert.deepEqual(MENU.at(-1), { en: '/contact/', tr: '/tr/iletisim/', label: { en: 'Contact', tr: 'İletişim' }, surface: 'site' }, 'the last entry');
   assert.deepEqual(MENU.map((entry) => entry.en), ['/', '/get-started/', '/docs/', '/trust/', '/claude-code-and-codex/', '/contact/'], 'the five older entries keep their order');
@@ -1795,14 +1794,14 @@ it('contact: the last menu item is Contact on every built page in its language a
     assert.deepEqual(Object.keys(entry.label), ['en', 'tr'], `${entry.en}: the properties of the label in order`);
   }
   for (const lang of ['en', 'tr']) {
-    assert.deepEqual(menu(lang).map((entry) => entry.href), MENU_HREFS[lang], `${lang}: the real pairs give the four entries`);
+    assert.deepEqual(menu(lang).map((entry) => entry.href), MENU_HREFS[lang], `${lang}: the real pairs give the five entries (the docs pair is registered)`);
     assert.deepEqual(menu(lang).map((entry) => entry.label), MENU_LABELS[lang], `${lang}: the labels`);
-    const everything = [...PAIRS, { en: '/docs/', tr: '/tr/docs/' }, { en: '/trust/', tr: '/tr/guven/' }];
+    const everything = [...PAIRS, { en: '/trust/', tr: '/tr/guven/' }];
     assert.equal(menu(lang, everything).at(-1).href, MENU_HREFS[lang].at(-1), `${lang}: Contact stays last when the docs and trust pairs exist`);
     assert.equal(menu(lang, [...everything].reverse()).at(-1).href, MENU_HREFS[lang].at(-1), `${lang}: Contact stays last whatever the order of the pairs`);
     assert.deepEqual(menu(lang, everything).map((entry) => entry.label).slice(0, 5), lang === 'en' ? ['Home', 'Get started', 'Docs', 'Trust', 'Claude Code + Codex'] : ['Ana sayfa', 'Başlarken', 'Belgeler', 'Güven', 'Claude Code ve Codex'], `${lang}: the five older entries keep their order`);
     // Without its pair the entry is not listed: registration is existence.
-    assert.deepEqual(menu(lang, PAIRS.filter((pair) => pair.en !== '/contact/')).map((entry) => entry.href), MENU_HREFS[lang].slice(0, 3), `${lang}: no pair, no Contact entry`);
+    assert.deepEqual(menu(lang, PAIRS.filter((pair) => pair.en !== '/contact/')).map((entry) => entry.href), MENU_HREFS[lang].slice(0, 4), `${lang}: no pair, no Contact entry`);
   }
   // The rule itself: each broken menu is found.
   const good = menuOf(page('en'));
@@ -1825,7 +1824,7 @@ it('contact: the last menu item is Contact on every built page in its language a
     for (const width of VIEWPORTS) {
       const at = header[width];
       assert.ok(at.scrollWidth <= at.clientWidth, `${address} at ${width} px: the page does not scroll sideways (${at.scrollWidth} > ${at.clientWidth})`);
-      assert.equal(at.links.length, 4, `${address} at ${width} px: four menu links`);
+      assert.equal(at.links.length, 5, `${address} at ${width} px: five menu links`);
       for (const link of at.links) assert.ok(link.left >= 0 && link.right <= at.clientWidth, `${address} at ${width} px: a menu link lies inside the window`);
       if (width < 821) continue;
       assert.equal(new Set(at.links.map((link) => Math.round(link.top))).size, 1, `${address} at ${width} px: the menu is one row`);
@@ -1879,8 +1878,9 @@ it('contact: the pages list each other as hreflang alternates with x-default and
     assert.deepEqual(alternates(address), expected, `${address}: the translation index gives the same`);
   }
   assert.deepEqual(PAIRS.find((pair) => pair.en === '/contact/'), { en: '/contact/', tr: '/tr/iletisim/' }, 'the pair is registered');
-  assert.deepEqual(PAIRS.at(-1), { en: '/contact/', tr: '/tr/iletisim/' }, 'the pair is appended last');
-  assert.deepEqual(Object.keys(PAIRS.at(-1)), ['en', 'tr'], 'the pair lists en and then tr');
+  assert.deepEqual(PAIRS.at(-2), { en: '/contact/', tr: '/tr/iletisim/' }, 'the pair is appended last of the site pages, before the docs pair of the docs index');
+  assert.deepEqual(PAIRS.at(-1), { en: '/docs/', tr: '/tr/docs/' }, 'the docs pair follows it');
+  assert.deepEqual(Object.keys(PAIRS.at(-2)), ['en', 'tr'], 'the pair lists en and then tr');
   assert.deepEqual(switcherTarget('/contact/'), { href: '/tr/iletisim/', lang: 'tr', translated: true });
   assert.deepEqual(switcherTarget('/tr/iletisim/'), { href: '/contact/', lang: 'en', translated: true });
   const en = page('en')('a#b-lang');
