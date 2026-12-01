@@ -1,0 +1,49 @@
+---
+// The search of the docs pages (TASK-057, ADR 0004, DESIGN-docs "Search"), in three parts that DocsLayout.astro and Header.astro place: the trigger of the header slot (default), the
+// icon-only trigger of the button row of the phone (`compact`) and the panel (`panel`). The panel is the Pagefind Component UI in a native modal dialog (`dialog#search`): the field and
+// the results are the elements `pagefind-input`, `pagefind-summary` and `pagefind-results`, which the module script of the docs layout (/pagefind/pagefind-component-ui.js) upgrades.
+// The triggers open and close the dialog with the HTML invoker commands (`commandfor`, `command`), so the markup needs no script of its own for it: Esc and, with `closedby="any"`, a click on the backdrop close the dialog natively, the
+// first focusable element (the field) takes the focus when it opens, and the keys `/` and Control or Command with K are docs.js, which clicks `#b-search` (a second click on the open
+// dialog leaves it open). Pagefind picks the index of the page's language from `<html lang>`. The trigger content is static, so its width does not change when the scripts run; the
+// markup holds no style attribute. The panel sits in the docs layout and not in the header: a modal dialog is not drawn inside a header slot that is `display: none` below 820px.
+// There is one `#b-search` and one `#search` on a page; the compact trigger has no id. The icon is src/assets/icons/search.svg (DESIGN.md header rule 4), drawn at 20 by 20.
+import Search from '../../assets/icons/search.svg';
+import type { Lang } from '../../lib/meta.ts';
+
+interface Props {
+  lang: Lang;
+  compact?: boolean;
+  panel?: boolean;
+}
+
+const { lang, compact = false, panel = false } = Astro.props;
+
+const TEXT = {
+  en: { name: 'Search the docs. Shortcut: slash, or Control K', word: 'Search', field: 'Search the docs', close: 'Esc, close search', note: 'Type to search the English docs.', other: null },
+  tr: { name: 'Belgelerde ara. Kısayol: eğik çizgi veya Control K', word: 'Ara', field: 'Belgelerde ara', close: 'Esc, aramayı kapat', note: 'Türkçe belgelerde aramak için yaz.', other: 'Search the English docs' },
+}[lang];
+const KEYS = '/ Control+K Meta+K';
+---
+
+{
+  panel ? (
+    <dialog id="search" class="searchbox" closedby="any" aria-label={TEXT.field}>
+      <div class="sb-row">
+        <pagefind-input placeholder={TEXT.field} />
+        <button type="button" class="sb-close" commandfor="search" command="close" aria-label={TEXT.close}>Esc</button>
+      </div>
+      <p class="sb-note">{TEXT.note}{TEXT.other !== null && <Fragment>{' '}<a href="/docs/#search" lang="en" hreflang="en">{TEXT.other}</a></Fragment>}</p>
+      <pagefind-summary />
+      <pagefind-results hide-sub-results />
+    </dialog>
+  ) : compact ? (
+    <button type="button" class="search-btn-m" commandfor="search" command="show-modal" aria-label={TEXT.name} aria-keyshortcuts={KEYS}>
+      <Search width="20" height="20" />
+    </button>
+  ) : (
+    <button type="button" id="b-search" class="tool search-btn" commandfor="search" command="show-modal" aria-label={TEXT.name} aria-keyshortcuts={KEYS}>
+      <Search width="20" height="20" />
+      <span class="st">{TEXT.word}</span><kbd aria-hidden="true">/</kbd>
+    </button>
+  )
+}

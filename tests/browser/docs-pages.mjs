@@ -63,6 +63,12 @@ function buildFixture() {
   const run = spawnSync(process.execPath, [join(root, 'node_modules', 'astro', 'bin', 'astro.mjs'), 'build', '--outDir', out], { cwd: dir, env, encoding: 'utf8', timeout: 300000 });
   buildOutput = `${run.stdout ?? ''}${run.stderr ?? ''}`;
   buildStatus = run.status;
+  if (run.status === 0) {
+    // The docs pages load the search bundle (TASK-057), so the fixture site gets it the way `npm run build` makes it: Pagefind over the built folder.
+    const search = spawnSync(join(root, 'node_modules', '.bin', 'pagefind'), ['--site', out, '--quiet'], { cwd: dir, encoding: 'utf8', timeout: 120000 });
+    buildOutput += `${search.stdout ?? ''}${search.stderr ?? ''}`;
+    buildStatus = search.status;
+  }
   return out;
 }
 
@@ -116,16 +122,17 @@ describe('docs pages in Chromium', { timeout: 300000 }, () => {
         });
         return {
           lists, hrefs: [...document.querySelectorAll('main article a[href]')].map((a) => a.getAttribute('href')),
-          buttons: document.querySelectorAll('main button, [data-search-slot] button, [role="search"]').length, jsClass: document.documentElement.classList.contains('js'),
+          buttons: document.querySelectorAll('main button, [role="search"]').length, searchShown: [...document.querySelectorAll('[data-search-slot], [data-search-slot] button, #mbar button[commandfor="search"]')].some((el) => el.getBoundingClientRect().width > 0), jsClass: document.documentElement.classList.contains('js'),
           scripts: [...document.scripts].map((s) => s.getAttribute('src') ?? 'inline'),
         };`));
       assert.equal(m.jsClass, false, 'the script did not run');
-      assert.deepEqual(m.scripts, ['/assets/docs.js'], 'the page holds the docs script of the layout only');
+      assert.deepEqual(m.scripts, ['/assets/docs.js', '/pagefind/pagefind-component-ui.js'], 'the page holds the docs script and the pagefind component script of the layout only');
       for (const list of m.lists) {
         assert.ok(list.width > 0 && list.height > 0 && list.visibility === 'visible' && list.display !== 'none', `${list.id}: the list is visible`);
         assert.equal(list.links, list.items, `${list.id}: every item is a link`);
       }
-      assert.equal(m.buttons, 0, 'no search button');
+      assert.equal(m.buttons, 0, 'no button in the text column');
+      assert.equal(m.searchShown, false, 'the search trigger is not shown without a script (no dead button)');
       let checked = 0;
       for (const href of [...new Set(m.hrefs)]) {
         const response = await page.request.get(new URL(href, page.url()).href);

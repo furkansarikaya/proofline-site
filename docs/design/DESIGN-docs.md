@@ -71,9 +71,9 @@ Ratio of H1 to body is 2.6 (at least 2 for `read`). Sentence case everywhere; he
 - Turkish guides: when the `translated-from` blob differs from the English file's blob at the pin (FR-18), a note above the H1: a `--surface` ground, a 2px `--muted` bar on its left (no colour alert: it is a note, `role="note"`), 15px. Text: "Bu çeviriden sonra İngilizce sayfa değişti, bu yüzden bu sayfa güncel olmayabilir. İngilizce metin esastır: Daily use." The English page's title is a link with `lang="en"`. No commit or blob id, no red, no icon, no dismiss button, the build is not failed.
 
 ## Search (ADR 0004)
-- A button in the header after the menu links: icon, the word "Search" ("Ara") and the key `/`; accessible name "Search the docs. Shortcut: slash, or Control K" (Turkish "Belgelerde ara. Kısayol: eğik çizgi veya Control K"), `aria-keyshortcuts="/ Control+K Meta+K"`. Below 820px the button moves to the end of the "Docs / On this page" row as an icon only (DESIGN.md, header rule 8).
-- `/` (not while typing in a field) and Control or Command with K open it on every docs page. `Esc` closes it and returns focus to the button.
-- The panel is the Pagefind Component UI in a modal: a field with the placeholder "Search the docs", a close button, a one-line note, results with a small group name (Guides, Concepts, Skills) over the page title. The Turkish panel says in one line "Türkçe belgelerde aramak için yaz." and links to the English search (ADR 0004). The sample's panel is a stand-in; the real component's behaviour under the CSP is the search task's to prove (ADR 0004 follow-up).
+- A button in the header after the menu links: icon, the word "Search" ("Ara") and the key `/`; accessible name "Search the docs. Shortcut: slash, or Control K" (Turkish "Belgelerde ara. Kısayol: eğik çizgi veya Control K"), `aria-keyshortcuts="/ Control+K Meta+K"`. Below 820px the button moves to the end of the "Docs / On this page" row as an icon only (DESIGN.md, header rule 8). As built (TASK-057): from 1100px the header button shows the icon, the word and the key; from 900 to 1099px it is icon only on one row; from 820 to 899px the header keeps its two-row layout with the full button, because one row with the menu and the full button overflows the viewport sideways from 821px.
+- `/` (not while typing in a field) and Control or Command with K open it on every docs page. `Esc` closes it; focus returns to the button when the panel was opened by a click or Enter. After the `/` or Control K shortcut `docs.js` clicks the button without focusing it, so focus returns to the element that had it before (follow-up: a focus change in `docs.js`).
+- The panel is the Pagefind Component UI in a modal (a native `dialog`): a field with the placeholder "Search the docs", a close button (it shows "Esc"; its accessible name is "Esc, close search", Turkish "Esc, aramayı kapat", so that the name holds the visible text), a one-line note, results with a small group name (Guides, Concepts, Skills) over the page title, drawn from the result address by the stylesheet. The Turkish panel says in one line "Türkçe belgelerde aramak için yaz." and links to the English search (ADR 0004). The no-result line and its announcement are the component's own text until a translated text is set (follow-up). Proven under the CSP of ADR 0006 by `tests/search.mjs`: the search needs `'wasm-unsafe-eval'` and no `style-src` relaxation.
 - Without a script the docs home lists every page (ADR 0002) and the tree is the way in; the search button is not shown.
 
 ## Copy
@@ -91,7 +91,7 @@ Ratio of H1 to body is 2.6 (at least 2 for `read`). Sentence case everywhere; he
 | Page foot | Edit source, Markdown version, Previous, Next | Kaynakta düzenle, Markdown sürümü, Önceki, Sonraki |
 | Shared rules | Shared rules, "The same in every skill" | Ortak kurallar, "Her skill'de aynı" |
 | Role, Version | Role, Version | Rol, Sürüm |
-| Search no result | No page matches. | Eşleşen sayfa yok. |
+| Search no result (planned; the component's own text is shown until the follow-up) | No page matches. | Eşleşen sayfa yok. |
 Turkish pages follow DESIGN-marketing.md "Copy rules": Turkish sentences, technical terms and proofline's own names (skill, run, task, commit, pull request, CI ...) in English. Synced text is shown as the repository wrote it; this design translates nothing of it. A Turkish page lists English-only pages with the tag `EN` and no Turkish address (FR-17). Turkish letters (`ğ Ğ ş Ş ı İ ç Ç ö Ö ü Ü`) were checked in screenshots in both languages (the Turkish guide in light and dark, desktop and mobile, and the Turkish search panel).
 
 ## Responsive
@@ -144,7 +144,7 @@ Planned paths: `src/layouts/docs/`, `src/components/docs/`, `public/assets/docs.
 - Nothing is built; every path above is planned.
 - The docs home (`/docs/`, `/tr/docs/`) is not drawn in the sample. It follows these rules: the tree on the left, the text column holds one sentence of what the documents are, the `/llms.txt` link, then every page by group as plain lists (also the no-script way in, ADR 0002); the Turkish page lists the Turkish guides and links the English-only pages marked `EN`.
 - The catalogue has no grouping because the sources' `Role:` lines are not uniform (some skills have none).
-- The search panel is a stand-in. Pagefind's real component, its shortcut and its behaviour under the CSP of ADR 0006 are unproven (ADR 0004 follow-up).
+- The search panel is Pagefind's real component, proven under the CSP of ADR 0006 by `tests/search.mjs` (TASK-057). Open follow-ups: the planned no-result line and its polite announcement, focus return after the shortcut, and the assertive "Search failed" announcement after an index failure; each needs a script or a `docs.js` change.
 - Inline code ground contrast is not measured. The `--muted` on `--surface` light pair is 4.51, barely over 4.5.
 - The "Edit source" link points at `main`, which can differ from the pinned text.
 - The Turkish "English page changed" note is shown in the sample on purpose; at `b6d7f0ff` the two Turkish guides match their English sources.

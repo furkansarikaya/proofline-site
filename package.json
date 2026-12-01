@@ -6,7 +6,7 @@
     "node": "24.x"
   },
   "scripts": {
-    "build": "node scripts/sync.mjs fetch && astro build && node scripts/check-dist.mjs guards dist",
+    "build": "node scripts/sync.mjs fetch && astro build && pagefind --site dist && node scripts/check-dist.mjs guards dist",
     "sync": "node scripts/sync.mjs fetch",
     "sync:lock": "node scripts/sync.mjs lock",
     "translation:stamp": "node scripts/translation-stamp.mjs",
@@ -15,6 +15,7 @@
     "check:links": "node scripts/check-dist.mjs links dist",
     "check:guards": "node scripts/check-dist.mjs guards dist",
     "test:axe": "node --test tests/axe.mjs",
+    "test:search": "node --test tests/search.mjs",
     "test:controls": "node --test tests/controls.mjs",
     "test:browser": "node --test tests/browser/*.mjs",
     "check:workflows": "node scripts/check-workflows.mjs"
@@ -22,6 +23,7 @@
   "dependencies": {
     "astro": "7.4.13",
     "github-slugger": "2.0.0",
+    "pagefind": "1.6.0",
     "rehype-stringify": "10.0.1",
     "remark-gfm": "4.0.1",
     "remark-parse": "11.0.0",

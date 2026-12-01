@@ -856,8 +856,8 @@ const columnTree = ({ title, paragraph, texts }) => el('div', { class: 'wrap gs'
     ]),
   ]),
 ]);
-/** `main` of a built page holds the column and nothing else. */
-const mainTree = (column) => el('main', {}, [column]);
+/** `main` of a built page holds the column and nothing else; it carries the Pagefind marker of the search (TASK-057). */
+const mainTree = (column) => el('main', { 'data-pagefind-body': '' }, [column]);
 const ELEMENTS_IN_COLUMN = 15;
 
 const describeNode = (node) => (typeof node === 'string' ? `the text "${node}"` : 'tag' in node ? `<${node.tag}>` : `a node ${JSON.stringify(node)}`);
@@ -2589,7 +2589,7 @@ it('contact: main of both pages and the component hold exactly the element tree,
         run('an attribute removed', k, (t) => { delete t.node.attrs[name]; }, name);
         run('an attribute changed', k, (t) => { t.node.attrs[name] = `${t.node.attrs[name]}x`; }, name);
         if (node.attrs[name].toUpperCase() !== node.attrs[name]) run('an attribute in capitals', k, (t) => { t.node.attrs[name] = t.node.attrs[name].toUpperCase(); }, name);
-        run('an attribute emptied', k, (t) => { t.node.attrs[name] = ''; }, name);
+        if (node.attrs[name] !== '') run('an attribute emptied', k, (t) => { t.node.attrs[name] = ''; }, name); // a boolean attribute such as data-pagefind-body is empty already
       }
       run('a changed tag', k, (t) => { t.node.tag = TAGS[node.tag]; });
       if (node.tag !== 'span') run('a changed tag to a span', k, (t) => { t.node.tag = 'span'; });

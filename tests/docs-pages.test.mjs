@@ -143,9 +143,23 @@ describe('docs pages', { timeout: 120000 }, () => {
     for (const id of ['guides', 'concepts', 'reference', 'skills']) assert.ok(groupLinks($, id).length > 0, `${id} is a plain list of links`);
     assert.equal($('main .pagefoot').length, 0, 'the page has no page foot');
     assert.equal($('main button, header button[data-search], [role="search"]').length, 0, 'no search button');
-    assert.equal($('script[src]').length, 1, 'one script: the docs script of the layout');
+    assert.deepEqual($('script[src]').toArray().map((el) => el.attribs.src), ['/assets/docs.js', '/pagefind/pagefind-component-ui.js'], 'two scripts: the docs script of the layout and the pagefind component script');
     assert.equal($('script:not([src])').length, 0, 'no inline script');
     assert.equal($('[style]').length + $('style').length, 0, 'no inline style');
+  });
+
+  it('docs pages load docs.js and the pagefind component script only', () => {
+    // TASK-057 (AC-2): every docs layout page, the home pages, the catalogue and a synced page in both languages, holds exactly these two scripts, no inline script and no inline style;
+    // the search control is in the header and the button row, never in the text column.
+    for (const address of ['/docs/', '/tr/docs/', '/docs/skills/', '/docs/guides/daily-use/', '/tr/docs/guides/gunluk-kullanim/']) {
+      const $ = pageOf('real', address);
+      assert.deepEqual($('script').toArray().map((el) => [el.parent.tagName, el.attribs.src, el.attribs.type ?? null]), [['head', '/assets/docs.js', null], ['head', '/pagefind/pagefind-component-ui.js', 'module']], `${address}: the docs script and the pagefind component script, in the head`);
+      assert.equal($('script').toArray().map((el) => $(el).text()).join(''), '', `${address}: no inline script body`);
+      assert.equal($('[style]').length + $('style').length, 0, `${address}: no inline style`);
+      assert.equal($('header [data-search-slot] #b-search').length, 1, `${address}: one search trigger in the header slot`);
+      assert.equal($('[id="b-search"]').length, 1, `${address}: one element with the id b-search`);
+      assert.equal($('main button, main [id="b-search"], main dialog').length, 0, `${address}: no search control in the text column`);
+    }
   });
 
   it('docs pages: the group lists are counted from the lock', () => {

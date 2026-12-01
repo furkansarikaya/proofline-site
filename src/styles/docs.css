@@ -1,5 +1,5 @@
 /* The docs surface (TASK-053): the skip link, the columns, the tree, the outline, the text and its components, the page foot and the menu buttons of the phone. Imported by
-   src/layouts/Base.astro after docs-synced.css, so the build keeps one stylesheet; every rule that is not the skip link or the search place of the header sits below `.docs`,
+   src/layouts/Base.astro after docs-synced.css, so the build keeps one stylesheet; every rule that is not the skip link or the search (the header slot and its panel) sits below `.docs`,
    so no other page changes. docs/design/DESIGN-docs.md is the source of the values. Colours come from the tokens (var(--token)) only. No transition, no animation, no smooth
    scroll, no shadow, no gradient, no radius: the surface has no motion and its boxes are square. The page reads without a script: the buttons, the copy buttons and the
    theme button stay hidden until docs.js adds `js` to the html element (src/styles/components.css). The width of the text column is the token --measure. */
@@ -18,11 +18,6 @@
 
 .skip:focus {
   top: 8px;
-}
-
-/* ---- the header of a docs page: the place for the search button takes no room while it is empty ---- */
-.bar [data-search-slot]:empty {
-  display: none;
 }
 
 /* ---- the columns: tree, text, outline; the three areas keep their place whatever the order of the document ---- */
@@ -769,4 +764,357 @@
 
 .docs .synced details.shared .shared-body {
   padding-bottom: 8px;
+}
+
+/* ---- the search (TASK-057, DESIGN-docs "Search"): the trigger in the header slot, the icon-only trigger of the button row and the panel ---- */
+
+/* Without a script nothing of the search is shown (no dead button). Under html.js, which docs.js sets in the head before the first paint, the slot reserves its box of 44 by 44 at
+   least, so nothing moves when the component script runs; the trigger content is static markup. Below 820px the slot is not shown and the icon-only trigger of the button row is. */
+.bar [data-search-slot] {
+  display: none;
+}
+
+html.js .bar [data-search-slot] {
+  display: block;
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.bar .search-btn {
+  gap: 8px;
+  padding: 0 12px;
+  font-family: "Stack Sans Text", system-ui, sans-serif;
+  font-size: 15px;
+}
+
+.bar .search-btn kbd {
+  min-width: 22px;
+  padding: 3px 6px;
+  border: 1px solid var(--rule);
+  color: var(--muted);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  text-align: center;
+}
+
+@media (max-width: 819px) {
+  html.js .bar [data-search-slot] {
+    display: none;
+  }
+}
+
+/* The one-row header (brand, menu, trigger, three tools) is wider than the viewport between 821px and about 950px once the web font has loaded: the menu (its widest, the Turkish
+   one, cannot get narrower) and the tools keep their width, and the slot has no room left (the slot does not shrink, so the trigger never leaves it). So on a docs page, from 820px (where
+   the phone layout of components.css ends) to 899px, the header keeps the two rows of the phone layout (brand, search, tools; the menu below) with the trigger drawn in full, and from 900px
+   to 1099px the row returns with the trigger as its icon only, so the menu keeps most of its width (the word and the key return at 1100px). The accessible name is the aria-label, so it
+   does not change; the box stays 44 by 44 at least. */
+@media (min-width: 820px) and (max-width: 899px) {
+  html.js .bar:has([data-search-slot]) {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 12px 0;
+  }
+
+  html.js .bar:has([data-search-slot]) nav {
+    order: 3;
+    width: 100%;
+    margin-left: 0;
+    font-size: 14.5px;
+  }
+
+  html.js .bar:has([data-search-slot]) nav ul {
+    flex-wrap: wrap;
+    gap: 6px 18px;
+  }
+
+  html.js .bar:has([data-search-slot]) [data-search-slot] {
+    margin-left: auto;
+  }
+
+  html.js .bar:has([data-search-slot]) .tools {
+    margin-left: 0;
+  }
+}
+
+@media (min-width: 900px) and (max-width: 1099px) {
+  .bar .search-btn {
+    padding: 0;
+  }
+
+  .bar .search-btn .st,
+  .bar .search-btn kbd {
+    display: none;
+  }
+}
+
+/* The trigger of the button row: icon only, 44 by 44, the hairline of the other buttons of the row; it shows only below 820px. */
+.docs .search-btn-m {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.docs .search-btn-m:hover {
+  border-color: var(--ink);
+}
+
+.docs .search-btn-m svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
+@media (max-width: 819px) {
+  html.js .docs .search-btn-m {
+    display: inline-flex;
+  }
+}
+
+/* On a 320px phone the two menu buttons are at their narrowest and the trigger keeps its 44px (flex none): the Turkish row needs 282px of the 280px it has, so the gaps get tighter. */
+@media (max-width: 359px) {
+  html.js .docs .mbar {
+    gap: 6px;
+  }
+}
+
+/* The panel: a square modal of the width min(640px, 100vw - 24px), a 1px --ink border on --bg, no shadow, no radius, no motion. The page does not link the stylesheet of the
+   Component UI: the elements it makes (classes pf-*) are styled here from the tokens, so no colour, font or box of the component's own sheet reaches the page. */
+.searchbox {
+  width: min(640px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100vh - 10vh - 24px);
+  margin: 10vh auto auto;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--ink);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Stack Sans Text", system-ui, sans-serif;
+}
+
+.searchbox::backdrop {
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+}
+
+.searchbox .sb-row {
+  display: flex;
+  border-bottom: 1px solid var(--rule);
+}
+
+.searchbox pagefind-input,
+.searchbox pagefind-summary,
+.searchbox pagefind-results {
+  display: block;
+}
+
+.searchbox .sb-row pagefind-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The ring of the close button (2px, 3px offset) reaches 5px past its box and the panel scrolls (an overflow clips at the padding box), so the button keeps 5px from the top and the right edge. */
+.searchbox .sb-close {
+  min-width: 44px;
+  min-height: 44px;
+  margin: 5px 5px 0 0;
+  padding: 0 14px;
+  border: 0;
+  border-left: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.searchbox .sb-note {
+  margin: 0;
+  padding: 10px 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* The field: 17px, no box of its own (the row has the line under it), the caret in --accent; the label, the hint and the announcement regions the component makes (data-pf-sr-hidden, anywhere in the page) stay for a screen reader only. */
+.searchbox .pf-input-wrapper {
+  display: block;
+  position: relative;
+  padding: 5px;
+}
+
+[data-pf-sr-hidden] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.searchbox .pf-input {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  margin: 0;
+  padding: 16px 71px 16px 11px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  caret-color: var(--accent);
+  font: 400 17px/1.3 "Stack Sans Text", system-ui, sans-serif;
+  appearance: none;
+}
+
+/* The ring is the one of the whole surface: 2px --accent, 3px offset. The wrapper keeps 5px (the offset and the line) free round the field, so the edges of the panel do not clip it. */
+.searchbox .pf-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.searchbox .pf-input::-webkit-search-decoration,
+.searchbox .pf-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.searchbox .pf-input-clear {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 400 13px/1 "Stack Sans Text", system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.searchbox .pf-input-clear[data-pf-suppressed] {
+  display: none;
+}
+
+/* The line that counts the results, the list and a row of it: the page title, 16px in --ink, the whole row is the link; the excerpt is not shown. */
+.searchbox .pf-summary {
+  padding: 10px 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.searchbox .pf-summary:empty {
+  display: none;
+}
+
+/* An index that cannot be loaded shows no result and no new copy (PLAN UI S3): the component writes its own "Error: ..." line into the summary and `.pf-error` boxes into the field and the
+   list. The boxes are hidden; the summary has no class of its own for the failure, so it is hidden while any box exists (a box exists only after a failure). The panel keeps its note. */
+.searchbox .pf-error,
+.searchbox:has(.pf-error) .pf-summary {
+  display: none;
+}
+
+.searchbox .pf-results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.searchbox .pf-result-excerpt {
+  display: none;
+}
+
+/* A row that is still loading keeps its box (it is loaded when its box comes into view) and shows nothing. */
+.searchbox .pf-result[aria-hidden="true"] {
+  visibility: hidden;
+}
+
+.searchbox .pf-result-card {
+  position: relative;
+  padding: 16px;
+  border-top: 1px solid var(--rule);
+}
+
+.searchbox .pf-result-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.searchbox .pf-result-link {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.searchbox .pf-result-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.searchbox .pf-result-link:hover,
+.searchbox .pf-result-link:focus-visible {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+}
+
+.searchbox .pf-result-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* The group name over the title (DESIGN-docs "Search": Guides, Concepts, Skills, the words of the tree). The result template of the component has no field for it and the page may hold
+   no executable element beyond its two, so the name is drawn from the address of the row's link, in the language of that address: 13px --muted, a line of its own over the title. The docs
+   home and any address not listed show no name. */
+.searchbox .pf-result-title::before {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.3;
+}
+
+.searchbox .pf-result-title:has(> a[href^="/docs/guides/"])::before {
+  content: "Guides";
+}
+
+.searchbox .pf-result-title:has(> a[href^="/docs/concepts/"])::before {
+  content: "Concepts";
+}
+
+.searchbox .pf-result-title:has(> a[href^="/docs/skills/"])::before {
+  content: "Skills";
+}
+
+.searchbox .pf-result-title:has(> a[href="/docs/proof/"])::before,
+.searchbox .pf-result-title:has(> a[href="/docs/limits/"])::before {
+  content: "Reference";
+}
+
+.searchbox .pf-result-title:has(> a[href^="/tr/docs/guides/"])::before {
+  content: "Kılavuzlar";
+}
+
+.searchbox .pf-result-title:has(> a[href^="/tr/docs/concepts/"])::before {
+  content: "Kavramlar";
+}
+
+.searchbox .pf-result-title:has(> a[href^="/tr/docs/skills/"])::before {
+  content: "Skill'ler";
+}
+
+.searchbox .pf-result-title:has(> a[href="/tr/docs/proof/"])::before,
+.searchbox .pf-result-title:has(> a[href="/tr/docs/limits/"])::before {
+  content: "Başvuru";
 }

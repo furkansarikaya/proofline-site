@@ -795,11 +795,12 @@ describe('repository hygiene and build wiring', () => {
     assert.deepEqual(pages, [], 'no synced document or folder is in the project');
   });
 
-  it('the build script runs the fetch before astro and the guards after it, and a failed fetch writes no html', () => {
+  /**
+   * A temp project that runs the build of package.json with stubs for the two tools: `astro` writes dist/index.html (the page is STUB_PAGE) and `pagefind` records its
+   * arguments and exits with PAGEFIND_EXIT. The guard step is the real one, with a PROBES file whose PB-3 item has no result, so the outcome does not depend on the real PB-3 state.
+   */
+  function buildProject() {
     const scripts = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).scripts;
-    assert.equal(scripts.build, 'node scripts/sync.mjs fetch && astro build && node scripts/check-dist.mjs guards dist');
-    assert.equal(scripts.sync, 'node scripts/sync.mjs fetch');
-    assert.equal(scripts['sync:lock'], 'node scripts/sync.mjs lock');
     const { dir, url } = lockedProject();
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'tmp', private: true, type: 'module', scripts: { build: scripts.build } }));
     // The guard step of the build: the dist checker (its library comes with project()), cheerio, and a PROBES file whose
@@ -812,18 +813,31 @@ describe('repository hygiene and build wiring', () => {
     const stub = join(dir, 'node_modules', '.bin', 'astro');
     writeFileSync(stub, `#!/bin/sh\necho ran > astro-ran\nif [ -d ".cache/sync/${COMMIT}" ]; then echo yes > astro-saw-cache; fi\nmkdir -p dist\nprintf '%s\\n' "\${STUB_PAGE:-<p>built</p>}" > dist/index.html\n`);
     chmodSync(stub, 0o755);
+    const search = join(dir, 'node_modules', '.bin', 'pagefind');
+    writeFileSync(search, `#!/bin/sh\necho "$@" > pagefind-ran\nif [ ! -f dist/index.html ]; then echo "pagefind: no dist" >&2; exit 3; fi\nif [ "\${PAGEFIND_EXIT:-0}" != 0 ]; then echo "pagefind: stub failure" >&2; fi\nexit "\${PAGEFIND_EXIT:-0}"\n`);
+    chmodSync(search, 0o755);
     const build = (address, extra) => spawnSync('npm', ['run', 'build'], { cwd: dir, env: envFor(address, extra), encoding: 'utf8', timeout: 25000 });
+    return { scripts, dir, url, build };
+  }
+
+  it('the build script runs the fetch before astro and the guards after it, and a failed fetch writes no html', () => {
+    const { scripts, dir, url, build } = buildProject();
+    assert.equal(scripts.build, 'node scripts/sync.mjs fetch && astro build && pagefind --site dist && node scripts/check-dist.mjs guards dist');
+    assert.equal(scripts.sync, 'node scripts/sync.mjs fetch');
+    assert.equal(scripts['sync:lock'], 'node scripts/sync.mjs lock');
 
     const bad = build(saveArchive(archiveOf(withFile('docs/limits.md', '# Limits tezt\n'))));
     assert.notEqual(bad.status, 0, 'a tampered archive fails the build');
     assert.match(bad.stderr, /docs\/limits\.md: sha256 differs/);
     assert.ok(!existsSync(join(dir, 'dist', 'index.html')), 'no html is written');
     assert.ok(!existsSync(join(dir, 'astro-ran')), 'astro never started');
+    assert.ok(!existsSync(join(dir, 'pagefind-ran')), 'pagefind never started');
 
     const good = build(url);
     assert.equal(good.status, 0, good.stderr);
     assert.ok(existsSync(join(dir, 'dist', 'index.html')));
     assert.ok(existsSync(join(dir, 'astro-saw-cache')), 'the cache existed when astro started');
+    assert.equal(readFileSync(join(dir, 'pagefind-ran'), 'utf8').trim(), '--site dist', 'pagefind ran over dist after astro');
     assert.match(good.stdout, /^PB-3: no result$/m, 'the guard ran after astro and printed the PB-3 state');
 
     // AC-10: a failing page fails the build after the astro step, and the output names the page and the pattern.
@@ -833,6 +847,20 @@ describe('repository hygiene and build wiring', () => {
     assert.ok(existsSync(join(dir, 'astro-ran')), 'the failure came after the astro step');
     assert.match(failing.stdout, /^\/: install-time text "5 minutes" matches /m);
     assert.ok(failing.stdout.includes(String.raw`(?<![\w-])(five|5)[ -]?(minutes?|mins?)`), 'the output holds the pattern');
+  });
+
+  it('build exits non-zero when pagefind fails', () => {
+    // TASK-057 (AC-1): the chain stops at a failing `pagefind --site dist`: the build exits non-zero after astro and before the guards, which never start.
+    const { dir, url, build } = buildProject();
+    const failed = build(url, { PAGEFIND_EXIT: '1' });
+    assert.notEqual(failed.status, 0, 'a failing pagefind run fails the build');
+    assert.ok(existsSync(join(dir, 'astro-ran')), 'astro ran before pagefind');
+    assert.equal(readFileSync(join(dir, 'pagefind-ran'), 'utf8').trim(), '--site dist', 'pagefind was started with the site folder');
+    assert.match(failed.stderr, /pagefind: stub failure/, 'the failure of pagefind is in the output');
+    assert.doesNotMatch(failed.stdout, /PB-3:|guards:/, 'the guards never started');
+    const passed = build(url, { PAGEFIND_EXIT: '0' });
+    assert.equal(passed.status, 0, `the same project builds when pagefind succeeds: ${passed.stderr}`);
+    assert.match(passed.stdout, /^PB-3: no result$/m, 'the guards ran after a good pagefind run');
   });
 
   it('two fetches from an empty cache give the same cache tree hash', () => {

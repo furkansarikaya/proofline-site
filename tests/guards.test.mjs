@@ -544,10 +544,10 @@ describe('guard run (AC-9, AC-11)', () => {
     const other = spawnSync(process.execPath, [CLI, 'nothing'], { cwd: REPO, encoding: 'utf8' });
     assert.equal(other.status, 2);
     assert.match(other.stderr, /guards <dir>/);
-    // package.json: the guard is the last step of the build, and check:guards runs it on dist.
+    // package.json: the guard is the last step of the build (after astro and pagefind), and check:guards runs it on dist.
     const scripts = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')).scripts;
     assert.equal(scripts['check:guards'], 'node scripts/check-dist.mjs guards dist');
-    assert.equal(scripts.build, 'node scripts/sync.mjs fetch && astro build && node scripts/check-dist.mjs guards dist');
+    assert.equal(scripts.build, 'node scripts/sync.mjs fetch && astro build && pagefind --site dist && node scripts/check-dist.mjs guards dist');
   });
 });
 
