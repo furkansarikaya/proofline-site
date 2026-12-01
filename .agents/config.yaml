@@ -154,7 +154,7 @@ test_trust:
   repeat: 5
   mutation_budget: 20
   slow_ratio: 3
-  review_rounds: 2
+  review_rounds: 4
   review_minutes: 45
 # Test speed and determinism (A275, issue 265). test_budgets: per test kind (unit, integration, e2e) the longest ONE test may take (test_ms) and the longest
 # the tests of that kind in a run may take together (suite_ms), in milliseconds, times timeouts.scale. The defaults come from a measurement of this repository's
