@@ -57,6 +57,12 @@ function buildFixture() {
   const run = spawnSync(process.execPath, [join(root, 'node_modules', 'astro', 'bin', 'astro.mjs'), 'build', '--outDir', out], { cwd: dir, env, encoding: 'utf8', timeout: 300000 });
   buildOutput = `${run.stdout ?? ''}${run.stderr ?? ''}`;
   buildStatus = run.status;
+  if (run.status === 0) {
+    // The docs pages load the search bundle (TASK-057), so the fixture site gets it the way `npm run build` makes it: Pagefind over the built folder.
+    const search = spawnSync(join(root, 'node_modules', '.bin', 'pagefind'), ['--site', out, '--quiet'], { cwd: dir, encoding: 'utf8', timeout: 120000 });
+    buildOutput += `${search.stdout ?? ''}${search.stderr ?? ''}`;
+    buildStatus = search.status;
+  }
   return out;
 }
 
@@ -183,7 +189,7 @@ describe('docs.js in Chromium', { timeout: 300000 }, () => {
       }));
       const shown = await read();
       const clip = await page.evaluate(() => navigator.clipboard.readText());
-      const region = await page.evaluate(() => { const l = document.querySelector('#live'); return { role: l.getAttribute('role'), aria: l.getAttribute('aria-live'), count: document.querySelectorAll('[role="status"]').length }; });
+      const region = await page.evaluate(() => { const l = document.querySelector('#live'); return { role: l.getAttribute('role'), aria: l.getAttribute('aria-live'), count: document.querySelectorAll('[role="status"]:not([data-pf-sr-hidden])').length }; });
       await page.clock.runFor(1799);
       const early = await read();
       await page.clock.runFor(1);
@@ -356,6 +362,7 @@ describe('docs.js in Chromium', { timeout: 300000 }, () => {
     const withButton = await withPage({}, async (page) => {
       await page.evaluate(() => {
         window.__clicks = 0;
+        document.getElementById('b-search').remove(); // the layout's own trigger (TASK-057) gives way to the probe button, so the keys press the probe and open nothing
         const button = document.createElement('button');
         button.id = 'b-search';
         button.type = 'button';
@@ -390,7 +397,7 @@ describe('docs.js in Chromium', { timeout: 300000 }, () => {
 
     const without = await withPage({}, async (page, _context, errors) => {
       // only the keydown of the slash and of the K are recorded, not the one of the Control and Meta keys themselves
-      await page.evaluate(() => { window.__prevented = []; addEventListener('keydown', (event) => { if (event.key === '/' || event.key.toLowerCase() === 'k') window.__prevented.push(event.defaultPrevented); }); });
+      await page.evaluate(() => { document.getElementById('b-search').remove(); window.__prevented = []; addEventListener('keydown', (event) => { if (event.key === '/' || event.key.toLowerCase() === 'k') window.__prevented.push(event.defaultPrevented); }); });
       await page.keyboard.press('/');
       await page.keyboard.press('Control+K');
       await page.keyboard.press('Meta+K');
@@ -403,6 +410,7 @@ describe('docs.js in Chromium', { timeout: 300000 }, () => {
   it('docs.js: no error on a bare page', async () => {
     const m = await withPage({ path: BARE }, async (page, context, errors) => {
       const facts = await page.evaluate(() => ({ outline: document.querySelectorAll('nav#toc').length, copy: document.querySelectorAll('button.copy').length, search: document.querySelectorAll('#b-search').length, js: document.documentElement.classList.contains('js'), h1: document.querySelectorAll('h1').length }));
+      await page.evaluate(() => document.getElementById('b-search').remove()); // a page whose search trigger is gone (TASK-057): the keys do nothing and raise no error
       await page.keyboard.press('/');
       await page.keyboard.press('Control+K');
       await page.click('#b-theme');
@@ -411,7 +419,7 @@ describe('docs.js in Chromium', { timeout: 300000 }, () => {
       await page.click('#b-theme');
       return { facts, errors, cookies: await context.cookies(), requests, keys: await page.evaluate(() => Object.keys(localStorage)) };
     });
-    assert.deepEqual(m.facts, { outline: 0, copy: 0, search: 0, js: true, h1: 1 }, 'the page has no outline, no copy button and no search button, and docs.js ran');
+    assert.deepEqual(m.facts, { outline: 0, copy: 0, search: 1, js: true, h1: 1 }, 'the page has no outline and no copy button, one search trigger of the layout, and docs.js ran');
     assert.deepEqual(m.errors, [], 'no page error and no console error');
     assert.deepEqual(m.cookies, [], 'no cookie');
     assert.deepEqual(m.requests, [], 'no request after the load');

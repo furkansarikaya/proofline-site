@@ -269,13 +269,17 @@ function closedEnv() {
  */
 function assertScripts(rel, $) {
   if (SYNCED.includes(rel) || DOCS_PAGES.includes(rel)) {
-    // A synced page (TASK-053, AC-22) and a docs home page or the catalogue (TASK-054) holds the docs script and nothing else: `head > script[src="/assets/docs.js"]`, with no async, defer, type, nomodule, integrity or
-    // crossorigin attribute and no body; it holds no controls script and no JSON-LD block.
-    assert.equal($('script').length, 1, `${rel} holds the docs script only`);
+    // A synced page (TASK-053, AC-22) and a docs home page or the catalogue (TASK-054) holds the docs script and, since the search (TASK-057, AC-2), the Pagefind component script, and nothing else.
+    // The docs script is `head > script[src="/assets/docs.js"]`, with no async, defer, type, nomodule, integrity or crossorigin attribute and no body; the component script is
+    // `head > script[type="module"][src="/pagefind/pagefind-component-ui.js"]` with no body; the page holds no controls script and no JSON-LD block.
+    assert.equal($('script').length, 2, `${rel} holds the docs script and the pagefind component script`);
     const docs = $('head > script[src="/assets/docs.js"]');
     assert.equal(docs.length, 1, `${rel}: the docs script is in the head`);
     for (const attribute of ['async', 'defer', 'type', 'nomodule', 'integrity', 'crossorigin']) assert.equal(docs.attr(attribute), undefined, `${rel}: the docs script has no ${attribute} attribute`);
     assert.equal(docs.text(), '', `${rel}: the docs script has no body`);
+    const search = $('head > script[type="module"][src="/pagefind/pagefind-component-ui.js"]');
+    assert.equal(search.length, 1, `${rel}: the pagefind component script is in the head`);
+    assert.equal(search.text(), '', `${rel}: the pagefind component script has no body`);
     assert.equal($('script[src="/assets/controls.js"]').length, 0, `${rel}: no controls script on a docs page`);
     return;
   }
@@ -444,6 +448,57 @@ describe('built site', () => {
       broken.push(['index.html', head(`${ld('en')}<script src="/assets/controls.js" ${attribute}></script>`), new RegExp(`\\sindex\\.html: the controls script has no ${name} attribute`)]);
     }
     for (const [rel, $, message] of broken) assert.throws(() => assertScripts(rel, $), message, `the probe on ${rel} fails with ${message}`);
+  });
+
+  it('dist holds the pagefind bundle with an en and a tr index', () => {
+    // TASK-057 (AC-1): `pagefind --site dist` runs between astro and the guards of the build, so the bundle is in the dist of the build above.
+    assert.equal(build.status, 0, `npm run build must exit 0: ${build.stderr.slice(-400)}`);
+    const bundle = join(dist, 'pagefind');
+    assert.ok(existsSync(join(bundle, 'pagefind.js')), 'dist/pagefind/pagefind.js exists');
+    assert.ok(existsSync(join(bundle, 'pagefind-component-ui.js')), 'the component script is in the bundle');
+    const entry = JSON.parse(readFileSync(join(bundle, 'pagefind-entry.json'), 'utf8'));
+    assert.deepEqual(Object.keys(entry.languages).sort(), ['en', 'tr'], 'the index has the languages en and tr');
+    const files = walk(bundle);
+    for (const lang of ['en', 'tr']) {
+      const { hash, page_count: count } = entry.languages[lang];
+      assert.ok(count > 0, `the ${lang} index holds pages`);
+      assert.ok(files.includes(`pagefind.${hash}.pf_meta`), `the ${lang} meta file is in the bundle`);
+      assert.ok(files.some((f) => f.startsWith(`index/${lang}_`) && f.endsWith('.pf_index')), `the ${lang} index file is in the bundle`);
+      assert.ok(files.some((f) => f.startsWith(`fragment/${lang}_`) && f.endsWith('.pf_fragment')), `the ${lang} fragment files are in the bundle`);
+    }
+    assert.deepEqual(files.filter((f) => f.endsWith('.html')), [], 'the bundle holds no html file');
+  });
+
+  it('pagefind marker is on exactly the planned pages', () => {
+    // TASK-057 (AC-2): one `data-pagefind-body` on the article of a synced page and on the default main of a site page, none on the docs home pages, the catalogue and 404.
+    const built = walk(dist).filter((f) => f.endsWith('.html'));
+    const CHROME = 'header, footer, #tree, #toc, .pagefoot, [data-search-slot]';
+    const siteMarked = [...PAGES.filter((rel) => rel !== '404.html'), ...TRUST_PAGES];
+    const unmarked = ['404.html', ...DOCS_PAGES];
+    assert.ok(SYNCED.length > 0 && siteMarked.length > 0, 'both kinds of page exist');
+    for (const rel of built) {
+      const $ = page(rel);
+      const marked = $('[data-pagefind-body]');
+      if (unmarked.includes(rel)) {
+        assert.equal(marked.length, 0, `${rel} holds no marker`);
+        continue;
+      }
+      assert.equal(marked.length, 1, `${rel} holds exactly one marker`);
+      assert.equal(marked.find(CHROME).length, 0, `${rel}: the marked region holds no header, footer, tree, outline, page foot or search place`);
+      assert.equal(marked.closest(CHROME).length, 0, `${rel}: the marked region is not inside the chrome`);
+      assert.ok($('header').length === 1 && $('footer').length === 1, `${rel}: the header and the footer are outside the marked region`);
+      if (SYNCED.includes(rel)) {
+        assert.equal(marked.get(0).tagName, 'article', `${rel}: a synced page marks its article`);
+        assert.ok(marked.hasClass('synced'), `${rel}: the article is the synced text`);
+        assert.equal($('main#main .pagefoot').length, 1, `${rel}: the page foot stays in main, outside the marker`);
+      } else {
+        assert.ok(siteMarked.includes(rel), `${rel} is a site page`);
+        assert.equal(marked.get(0).tagName, 'main', `${rel}: a site page marks its main`);
+      }
+    }
+    assert.deepEqual(built.filter((rel) => page(rel)('[data-pagefind-body]').length === 1).sort(), [...siteMarked, ...SYNCED].sort(), 'the marked pages are the site pages and the synced pages');
+    // Only the docs pages load the search: no other page names /pagefind/.
+    for (const rel of [...siteMarked, '404.html']) assert.ok(!readFileSync(join(dist, rel), 'utf8').includes('/pagefind/'), `${rel} holds no reference to /pagefind/`);
   });
 
   it('controls script file is built, at most 2048 bytes and equal to the source', () => {

@@ -25,7 +25,7 @@ const parts = meta === null ? { before: enhanced, shared: null, after: '' } : sp
 const entry = { ...source, body: parts.before };
 ---
 
-<article class="synced">
+<article class="synced" data-pagefind-body>
   {entry.note && <StaleNotice href={entry.note.href} h1={entry.note.h1} />}
   <Fragment set:html={entry.head} />
   <DocsProvenance entry={entry} />

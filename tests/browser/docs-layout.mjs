@@ -56,6 +56,12 @@ function buildFixture() {
   const run = spawnSync(process.execPath, [join(root, 'node_modules', 'astro', 'bin', 'astro.mjs'), 'build', '--outDir', out], { cwd: dir, env, encoding: 'utf8', timeout: 300000 });
   buildOutput = `${run.stdout ?? ''}${run.stderr ?? ''}`;
   buildStatus = run.status;
+  if (run.status === 0) {
+    // The docs pages load the search bundle (TASK-057), so the fixture site gets it the way `npm run build` makes it: Pagefind over the built folder.
+    const search = spawnSync(join(root, 'node_modules', '.bin', 'pagefind'), ['--site', out, '--quiet'], { cwd: dir, encoding: 'utf8', timeout: 120000 });
+    buildOutput += `${search.stdout ?? ''}${search.stderr ?? ''}`;
+    buildStatus = search.status;
+  }
   return out;
 }
 
@@ -196,15 +202,16 @@ describe('docs layout in Chromium', { timeout: 300000 }, () => {
     assert.ok(!m.other.bar.endsWith(m.accent), 'and no accent bar');
   });
 
-  it('docs layout: the search place sits in the header focus order', async () => {
+  it('docs layout: the search trigger sits in the header focus order', async () => {
     for (const [path, lang] of [[WORKFLOW, 'en'], [DAILY_TR, 'tr']]) {
       const m = await withPage({ path }, async (page) => {
         const slot = await page.evaluate(inPage(`
           const slots = [...document.querySelectorAll('[data-search-slot]')];
           const header = document.querySelector('header');
           const order = [...header.querySelectorAll('nav, [data-search-slot], #b-gh')].map((el) => el.tagName === 'NAV' ? 'nav' : el.id || 'slot');
-          return { count: slots.length, inHeader: slots.every((s) => header.contains(s)), empty: slots[0].childElementCount === 0 && slots[0].textContent.trim() === '', order,
-            searchButtons: document.querySelectorAll('header button[id*="search"], header [aria-keyshortcuts]').length, tag: slots[0].tagName };`));
+          const trigger = slots[0].querySelector('#b-search');
+          return { count: slots.length, inHeader: slots.every((s) => header.contains(s)), trigger: trigger !== null && trigger.tagName === 'BUTTON' && trigger.getAttribute('aria-keyshortcuts') === '/ Control+K Meta+K', order,
+            searchButtons: document.querySelectorAll('header #b-search').length, tag: slots[0].tagName };`));
         const stops = [];
         for (let i = 0; i < 40; i += 1) {
           await page.keyboard.press('Tab');
@@ -215,11 +222,14 @@ describe('docs layout in Chromium', { timeout: 300000 }, () => {
         return { slot, stops };
       });
       assert.equal(m.slot.count, 1, `${lang}: one search place`);
-      assert.ok(m.slot.inHeader && m.slot.empty, `${lang}: in the header and empty`);
+      assert.ok(m.slot.inHeader && m.slot.trigger, `${lang}: in the header and holding the search button`);
       assert.deepEqual(m.slot.order, ['nav', 'slot', 'b-gh'], `${lang}: after the menu and before the GitHub link`);
-      assert.equal(m.slot.searchButtons, 0, `${lang}: no search button`);
-      assert.ok(m.stops.every((s) => !s.slot), `${lang}: the place takes no focus`);
+      assert.equal(m.slot.searchButtons, 1, `${lang}: one search button`);
+      assert.equal(m.stops.filter((s) => s.slot).length, 1, `${lang}: the place takes exactly one focus stop`);
       const header = m.stops.filter((s) => s.header);
+      const at = header.findIndex((s) => s.id === 'b-search');
+      assert.ok(at > 0 && header[at + 1].id === 'b-gh', `${lang}: the search button comes after the menu links and right before the GitHub link`);
+      header.splice(at, 1);
       // The language link is printed only when its target is built: the Turkish guide has its English pair, the English workflow page of the fixture has no Turkish page.
       assert.deepEqual(header.map((s) => s.id).filter((id) => id !== ''), lang === 'tr' ? ['b-gh', 'b-lang', 'b-theme'] : ['b-gh', 'b-theme'], `${lang}: GitHub, language (when there is one), theme come last, after the menu links`);
       assert.ok(header[0].cls.includes('brand') || header[0].tag === 'A', `${lang}: the brand comes first`);
@@ -313,6 +323,54 @@ describe('docs layout in Chromium', { timeout: 300000 }, () => {
     }
   });
 
+  it('search slot reserves at least 44 by 44 from 820px and is absent below', async () => {
+    // TASK-057 (AC-3, S1 and S2): from 820 px the header slot holds the one trigger in a box of at least 44 by 44 between the menu and the tools; below 820 px the slot is not shown and the
+    // trigger at the end of the button row is the one search control; neighbours do not move once the page is first drawn. Geometry only, light and dark.
+    for (const scheme of ['light', 'dark']) {
+      for (const [width, wide] of [[1280, true], [1000, true], [900, true], [899, true], [821, true], [820, true], [819, false], [375, false]]) {
+        const m = await withPage({ width, scheme, need: [...NEED, '#b-search', '#mbar button[commandfor="search"]'] }, async (page) => {
+          const first = await page.evaluate(inPage(`
+            const q = (s) => document.querySelector(s);
+            const shown = (el) => el !== null && el.getBoundingClientRect().width > 0 && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden';
+            const tools = q('header .tools');
+            const state = () => ({
+              slot: box(q('[data-search-slot]')), trigger: box(q('#b-search')), compact: box(q('#mbar button[commandfor="search"]')), nav: box(q('header nav')), tools: box(tools), brand: box(q('header .brand')),
+            });
+            return {
+              state: state(), slotShown: shown(q('[data-search-slot]')), triggerShown: shown(q('#b-search')), compactShown: shown(q('#mbar button[commandfor="search"]')), ids: document.querySelectorAll('#b-search').length,
+              exposed: [...document.querySelectorAll('button[commandfor="search"]')].filter((b) => shown(b)).length, overflow: document.documentElement.scrollWidth,
+            };`));
+          await page.evaluate(() => document.fonts.ready);
+          const later = await page.evaluate(inPage(`
+            const q = (s) => document.querySelector(s);
+            return { slot: box(q('[data-search-slot]')), nav: box(q('header nav')), tools: box(q('header .tools')), brand: box(q('header .brand')) };`));
+          return { first, later };
+        });
+        const label = `${scheme} ${width}`;
+        assert.equal(m.first.ids, 1, `${label}: one element with the id b-search`);
+        assert.equal(m.first.exposed, 1, `${label}: exactly one search control is shown`);
+        assert.ok(m.first.overflow <= width, `${label}: no sideways scroll (${m.first.overflow})`);
+        if (wide) {
+          const { slot, trigger, nav, tools, brand } = m.first.state;
+          assert.ok(m.first.slotShown && m.first.triggerShown && !m.first.compactShown, `${label}: the header trigger is shown, the compact one is not`);
+          assert.ok(slot.width >= 44 && slot.height >= 44, `${label}: the slot box is at least 44 by 44 (${slot.width} by ${slot.height})`);
+          assert.ok(trigger.width >= 44 && trigger.height >= 44, `${label}: the trigger is at least 44 by 44 (${trigger.width} by ${trigger.height})`);
+          // From 900 px the header is one row (brand, menu, slot, tools); from 820 to 899 px the docs header keeps the two rows of the phone layout of the site header (fix round 2: with the web font loaded
+          // the one row is wider than the viewport there), the menu on the second row, and the slot sits between the brand and the tools.
+          const oneRow = width >= 900;
+          assert.ok((oneRow ? nav.right : brand.right) <= slot.left + 1 && slot.right <= tools.left + 1, `${label}: the slot sits before the tools and after the ${oneRow ? 'menu' : 'brand'}`);
+          assert.equal(nav.top >= slot.bottom - 1, !oneRow, `${label}: the menu is on a second row below the slot exactly when the header has two rows (${nav.top} ${slot.bottom})`);
+        } else {
+          const { compact } = m.first.state;
+          assert.ok(!m.first.slotShown && !m.first.triggerShown && m.first.compactShown, `${label}: the slot is not shown, the compact trigger is`);
+          assert.equal(m.first.state.slot.width * m.first.state.slot.height, 0, `${label}: the slot takes no room`);
+          assert.ok(compact.width >= 44 && compact.height >= 44, `${label}: the compact trigger is at least 44 by 44 (${compact.width} by ${compact.height})`);
+        }
+        for (const name of ['slot', 'nav', 'tools', 'brand']) assert.deepEqual(m.later[name], m.first.state[name], `${label}: the ${name} box does not move after the fonts are ready`);
+      }
+    }
+  });
+
   it('docs layout: no motion with reduced motion asked', async () => {
     const m = await withPage({}, (page) => page.evaluate(() => {
       const all = [...document.querySelectorAll('body *')];
@@ -331,7 +389,7 @@ describe('docs layout in Chromium', { timeout: 300000 }, () => {
     for (const width of [1440, 1000, 390]) {
       const m = await withPage({ path: '/docs/limits/', width, need }, (page) => page.evaluate(() => ({
         outline: document.querySelectorAll('nav#toc, button[data-menu="toc"]').length, navs: document.querySelectorAll('nav').length, h1: document.querySelectorAll('h1').length,
-        scroll: document.documentElement.scrollWidth, buttons: [...document.querySelectorAll('#mbar button')].map((b) => b.textContent.trim()),
+        scroll: document.documentElement.scrollWidth, buttons: [...document.querySelectorAll('#mbar button[data-menu]')].map((b) => b.textContent.trim()),
       })));
       assert.equal(m.outline, 0, `${width}: no outline and no button for it`);
       assert.equal(m.navs, 2, `${width}: two nav regions on a page with no outline (the site menu and the tree)`);
@@ -362,7 +420,7 @@ describe('docs layout in Chromium', { timeout: 300000 }, () => {
       const sizes = await page.evaluate(() => {
         const height = (s) => [...document.querySelectorAll(s)].map((el) => Math.round(el.getBoundingClientRect().height));
         document.querySelectorAll('nav#tree, nav#toc').forEach((n) => n.classList.add('open'));
-        return { buttons: height('#mbar button'), foot: height('.pagefoot .srcline a'), tree: height('nav#tree li a'), toc: height('nav#toc li a') };
+        return { buttons: height('#mbar button[data-menu]'), search: height('#mbar button[commandfor="search"]'), foot: height('.pagefoot .srcline a'), tree: height('nav#tree li a'), toc: height('nav#toc li a') };
       });
       return { out, sizes };
     });
@@ -372,6 +430,7 @@ describe('docs layout in Chromium', { timeout: 300000 }, () => {
       assert.deepEqual([ring.style, ring.width, ring.offset, ring.color], ['solid', '2px', '3px', ring.accent], `${name}: a 2 px accent ring with a 3 px offset`);
     }
     assert.ok(m.sizes.buttons.length === 2 && m.sizes.buttons.every((h) => h >= 44), `the menu buttons are at least 44 px high (${m.sizes.buttons})`);
+    assert.ok(m.sizes.search.length === 1 && m.sizes.search.every((h) => h >= 44), `the compact search trigger is at least 44 px high (${m.sizes.search})`);
     assert.ok(m.sizes.foot.length === 2 && m.sizes.foot.every((h) => h >= 44), `the two foot links are at least 44 px high (${m.sizes.foot})`);
     assert.ok(m.sizes.tree.length > 0 && m.sizes.tree.every((h) => h >= 32), `the tree rows are at least 32 px high (${m.sizes.tree})`);
     assert.ok(m.sizes.toc.length > 0 && m.sizes.toc.every((h) => h >= 32), `the outline rows are at least 32 px high (${m.sizes.toc})`);

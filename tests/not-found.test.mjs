@@ -439,6 +439,12 @@ before(async () => {
   built.status = r.status;
   built.output = `${r.stdout ?? ''}${r.stderr ?? ''}`;
   if (built.status === 0) {
+    // The docs pages load the search bundle (TASK-057): Pagefind runs over the built folder, as `npm run build` does, before the link check.
+    const search = spawnSync(join(root, 'node_modules', '.bin', 'pagefind'), ['--site', built.outDir, '--quiet'], { cwd: root, encoding: 'utf8', timeout: 120000 });
+    built.status = search.status;
+    built.output += `${search.stdout ?? ''}${search.stderr ?? ''}`;
+  }
+  if (built.status === 0) {
     const links = spawnSync(process.execPath, [join(root, 'scripts', 'check-dist.mjs'), 'links', built.outDir], { cwd: root, encoding: 'utf8' });
     linkCheck = { status: links.status, stdout: links.stdout ?? '' };
   }

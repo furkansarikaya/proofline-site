@@ -147,8 +147,10 @@ describe('docs.js', () => {
     for (const [address, lang] of [['/docs/concepts/workflow/', 'en'], ['/tr/docs/guides/gunluk-kullanim/', 'tr']]) {
       const $ = pageOf(address);
       assert.equal($('html').attr('lang'), lang);
-      assert.equal($('head script').length, 1, `${address}: the head holds one script element`);
-      assert.equal($('script').length, 1, `${address}: the page holds one script element`);
+      // TASK-057 (AC-2): the search adds the Pagefind component script, the one module script of the page, so the head holds the docs script and that one.
+      assert.equal($('head script').length, 2, `${address}: the head holds two script elements`);
+      assert.equal($('script').length, 2, `${address}: the page holds two script elements`);
+      assert.equal($('head > script[type="module"][src="/pagefind/pagefind-component-ui.js"]').length, 1, `${address}: the second is the pagefind component script`);
       const tag = $('head > script[src="/assets/docs.js"]');
       assert.equal(tag.length, 1, `${address}: it is docs.js, in the head`);
       for (const attribute of ['async', 'defer', 'type', 'nomodule', 'integrity', 'crossorigin']) assert.equal(tag.attr(attribute), undefined, `${address}: no ${attribute} attribute`);

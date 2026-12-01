@@ -35,6 +35,7 @@ const links = alternates(path);
 const canonical = canonicalFor(path);
 // Three named slots stay empty on every page of the site and print nothing (TASK-053): head (the docs pages put their one script there), top (the skip link of the
 // docs pages, before the header) and shell (the docs layout replaces the one main element with its columns; without it the page holds the main element and the default slot as before).
+// That default main carries `data-pagefind-body` (TASK-057), so the search indexes the text of a site page and never its header, footer or menu; the not-found page is the one page without it.
 // A page that passes the source prop gets the build warning from here; the Turkish guides do not: src/lib/synced.ts checks them once and SyncedPage.astro places their note
 // above the H1 inside the one main slot, so this layout needs no note slot.
 if (source) checkStale(path, source);
@@ -62,7 +63,7 @@ if (source) checkStale(path, source);
   <body>
     <slot name="top" />
     <Header path={path} />
-    <slot name="shell"><main><slot /></main></slot>
+    <slot name="shell"><main data-pagefind-body={path === NOT_FOUND ? undefined : ''}><slot /></main></slot>
     <Footer lang={lang} bilingual={path === NOT_FOUND} />
   </body>
 </html>

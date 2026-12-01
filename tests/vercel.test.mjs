@@ -136,6 +136,18 @@ describe('vercel.json', () => {
     assert.ok(!/"no-referrer"/.test(text), 'the file holds no no-referrer policy');
   });
 
+  it('csp value and header rules match the decided search result', () => {
+    // TASK-057 (AC-5): the search was run under this file (tests/search.mjs): the component needs 'wasm-unsafe-eval' (the same run without it finds nothing) and raises no style-src
+    // violation, so the file keeps the CSP of ADR 0006 unchanged and holds no docs-only rule. The pinned value and the rule list below are that decision; tests/search.mjs proves both
+    // "if and only if" statements against the browser, this test pins the file.
+    const config = readConfig();
+    assert.deepEqual(rulesOf(config).map((rule) => rule.source), ['/(.*)', '/(.*)\\.md', '/llms.txt'], 'the three rules and no rule for the docs paths');
+    const values = rulesOf(config).flatMap((rule) => rule.headers.filter((header) => header.key.toLowerCase() === 'content-security-policy').map((header) => header.value));
+    assert.deepEqual(values, [CSP], 'one CSP value in the file, equal to the pinned string');
+    assert.ok(CSP.includes("script-src 'self' 'wasm-unsafe-eval';"), 'script-src keeps wasm-unsafe-eval (Pagefind compiles WebAssembly)');
+    assert.ok(CSP.includes("style-src 'self';") && !/unsafe-inline|unsafe-eval(?!')/.test(CSP.replace("'wasm-unsafe-eval'", '')), "no 'unsafe-inline' and no 'unsafe-eval' anywhere");
+  });
+
   it('one rule per source sets the markdown and llms content types', () => {
     const config = readConfig();
     assert.deepEqual(headerMap(config, '/(.*)\\.md'), { 'content-type': MARKDOWN_TYPE });

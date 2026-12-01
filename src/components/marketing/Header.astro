@@ -6,6 +6,7 @@
 import Github from '../../assets/icons/github.svg';
 import Moon from '../../assets/icons/moon.svg';
 import Sun from '../../assets/icons/sun.svg';
+import DocsSearch from '../docs/DocsSearch.astro';
 import { NOT_FOUND, pageAddresses } from '../../lib/indexing.ts';
 import { HOME } from '../../lib/meta.ts';
 import { REPO_URL, menu } from '../../lib/nav.ts';
@@ -24,7 +25,7 @@ const { path } = Astro.props;
 const lang = langOf(path);
 const target = switcherTarget(path);
 // The docs pages (TASK-053) get two additions that no other page gets, so the header of the site pages stays as it was: the menu nav has an accessible name (the page holds
-// three nav regions, DESIGN-docs "Accessibility") and an empty place for the search button of a later task (`data-search-slot`, after the menu and before the tools).
+// three nav regions, DESIGN-docs "Accessibility") and the place of the search (`data-search-slot`, after the menu and before the tools; TASK-057 fills it with DocsSearch.astro).
 const docs = path.startsWith('/docs/') || path.startsWith('/tr/docs/');
 // A page with no pair leads to the home of the other language's docs, which may not be built yet (the docs home is a later task): that link is printed only when its
 // target is in the build (the site pages and the synced pages), so no built page links to a missing address. A paired page always keeps its link.
@@ -58,7 +59,7 @@ const TEXT = {
         {menu(lang).map((entry) => <li><a href={entry.href} aria-current={entry.href === path ? 'page' : undefined}>{entry.label}</a></li>)}
       </ul>
     </nav>
-    {docs && <div data-search-slot></div>}
+    {docs && <div data-search-slot><DocsSearch lang={lang} /></div>}
     <div class="tools">
       <a class="tool" id="b-gh" href={REPO_URL} aria-label={TEXT.github}><Github /></a>
       {showLanguage && <a class="tool" id="b-lang" href={target.href} lang={target.lang} hreflang={target.lang} aria-label={TEXT.languageName}>{TEXT.language}</a>}
