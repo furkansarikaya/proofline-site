@@ -13,10 +13,11 @@ import { ProoflineError, fail, unsupported } from './errors.mjs';
 import { contentFingerprint } from './fingerprint.mjs';
 import {
   approvalExample, approvalFiles, approvalNorm, approvalPendingPairs, approvalPhrases, approvalSay, approvalSentences, approvalWords, approvalsDirOf, captureFieldOf,
-  findApproval, kindSlug, kindWords, latestCapture, latestRequest, promptsDir, safeStateFile, seq3, sharedDirOf, sortedNames, textHasApproval, validApprovalKind,
+  findApproval, kindSlug, kindWords, latestCapture, latestRequest, otherWaitingRuns, projectRuns, promptsDir, safeStateFile, seq3, sharedDirOf, sortedNames, textHasApproval, validApprovalKind,
   APPROVAL_FILLERS, HEDGE_WORDS, rationaleLineIn, DESIGN_MD_CANDIDATES,
 } from './approvals.mjs';
 import { answersOpenQuestion } from './answerforms.mjs';
+import { recordSurvivors } from './survivors.mjs';
 import { blockingFindingIds, gateFocusStatus, gateLatestFile, notMutatedFinding, requiredGates, taskPatchFingerprint, testReviewConfigCaps } from './gates.mjs';
 import { forecastRows, readTail } from './forecast.mjs';
 import { gateFingerprint } from './fingerprint.mjs';
@@ -137,14 +138,19 @@ function findingRuleKey(ctx, rec, fid) {
   return '';
 }
 
-/** `waive_group_ids RECORD FINDING-ID`: FINDING-ID first, then the open blocking findings of the same rule. @param {Context} ctx @param {string} rec @param {string} fid */
+/**
+ * `waive_group_ids RECORD FINDING-ID`: FINDING-ID first, then the open blocking findings of the same rule. A408: a surviving mutant of a tests review (a `survivor:` line of the record) groups
+ * with exactly the other survivors of that record, and nothing else. @param {Context} ctx @param {string} rec @param {string} fid
+ */
 export function waiveGroupIds(ctx, rec, fid) {
+  const sv = recordSurvivors(ctx, rec).map((s) => s.id);
+  if (sv.includes(fid)) return [fid, ...sv.filter((x) => x !== fid)];
   const k = findingRuleKey(ctx, rec, fid);
   const out = [fid];
   // A402 (review round 2): the control plane's not-mutated row is never in a group, in either direction
   const nm = notMutatedFinding(ctx, rec)?.id ?? '';
   if (k === '' || fid === nm) return out;
-  for (const x of blockingFindingIds(ctx, rec)) if (x !== fid && x !== nm && findingRuleKey(ctx, rec, x) === k) out.push(x);
+  for (const x of blockingFindingIds(ctx, rec)) if (x !== fid && x !== nm && !sv.includes(x) && findingRuleKey(ctx, rec, x) === k) out.push(x);
   return out;
 }
 
@@ -289,6 +295,13 @@ export function approvalMultiScan(ctx, text, runId, sha) {
   }
   const no = `M${TAB}no${TAB}${sha}\n`;
   if (seg.length < 1) return no;   // A350: ONE segment may name several open kinds ("approve plan and scope"); a lone segment that approves fewer than two is left to the plain path below
+  // A410 (issue 402): other runs wait too. Each segment is then judged on its own: one that names another run is for that run; one that names no run approves only a named kind (a
+  // finding id, a rule, a rationale, a reopen) that no other run waits for; a plain kind ("approve scope") or a kind open in several runs is refused with the run names to type
+  const others = otherWaitingRuns(ctx, runId);
+  const multiRun = others.length > 0;
+  const runNames = new Map([runId, ...others.map((o) => o.id)].filter((r) => r !== '' && r !== '-').map((r) => [approvalNorm(r), r]));
+  const allRuns = [...runNames.values()].sort();
+  const realIds = new Set(projectRuns(ctx).map((r) => approvalNorm(r.id)));
   /** @type {string[]} */ const pg = [];
   const pairs = [...new Set(approvalPendingPairs(ctx, runId).map(([t, k]) => `${t} ${k}`))].sort();
   for (const p of pairs) { const [t, k] = [p.slice(0, p.indexOf(' ')), p.slice(p.indexOf(' ') + 1)]; if (k !== '') pg.push(`${t}|${approvalWords(ctx, t, k)}|${k}`); }
@@ -304,6 +317,13 @@ export function approvalMultiScan(ctx, text, runId, sha) {
     if (ty === 'Q') { out += `S${TAB}no${TAB}quoted or pasted text is never an approval${TAB}${s}\n`; continue; }
     i++;
     if (i > maxN) { over++; continue; }
+    // A410: a segment that names only other runs, or starts with another run's id and a colon ("GH-46: b"), is for that run: not judged here, not a refusal
+    const toks = approvalNorm(`${s}\n`).split(' ');
+    const segRuns = new Set(toks.filter((t) => runNames.has(t)).map((t) => runNames.get(t)));
+    const prefixRun = realIds.has(toks[0] ?? '') && toks[0] !== approvalNorm(runId) && /^[^ ,;:]+[ ]*:/.test(s);
+    // (a hedge or a question there still vetoes the whole reply, as a hedge that names no kind does)
+    const hedgedSeg = s.includes('?') || toks.some((w) => w !== '' && HEDGE.includes(` ${w} `));
+    if (ty === 'T' && ((segRuns.size > 0 && !segRuns.has(runId)) || prefixRun)) { if (hedgedSeg) veto = true; out += `S${TAB}other${TAB}for another run${TAB}${s}\n`; continue; }
     let hit = '';
     /** @type {Map<string, boolean>} */ const cache = new Map();
     if (ty === 'T') {
@@ -314,6 +334,19 @@ export function approvalMultiScan(ctx, text, runId, sha) {
         if (r === undefined) { r = textHasApproval(ctx, `${s}\n`, pw, pt, named); cache.set(key, r); }
         if (r) hit += ` ${pt}|${pk}`;
       }
+    }
+    if (multiRun && ty === 'T' && segRuns.size === 0) {
+      const also = others.filter((o) => o.words.some((k) => textHasApproval(ctx, `${s}\n`, k, '')));
+      let keep = ''; let why = '';
+      for (const h of hit.split(' ').filter((x) => x !== '')) {
+        const pt = h.slice(0, h.indexOf('|')); const pk = h.slice(h.indexOf('|') + 1);
+        if (pt === '-' || (/^(waive|rule|reopen|rationale):/.test(pk) && also.length === 0)) { keep += ` ${h}`; continue; }
+        const where = [runId, ...also.map((o) => o.id)].sort();
+        why = `several runs wait for an approval (${allRuns.join(' ')}): say which run you approve, for example ${where.map((r) => `"${approvalSay(ctx, pt, pk)} ${r}"`).join(' or ')}`;
+      }
+      hit = keep;
+      if (hit === '' && why !== '') { out += `S${TAB}run${TAB}${why}${TAB}${s}\n`; continue; }
+      if (hit === '' && also.length > 0) { if (hedgedSeg) veto = true; out += `S${TAB}other${TAB}for another run${TAB}${s}\n`; continue; }
     }
     if (hit !== '') { nok++; acc += hit; out += `S${TAB}ok${TAB}${hit.slice(1)}${TAB}${s}\n`; continue; }
     // A350: the answer to a pending user-only question ("böl", "soru 1: a") beside approvals is neither an approval nor a hedge: it is recorded as the user's answer by the hook's own `answer --captured`
@@ -340,7 +373,7 @@ export function approvalMultiScan(ctx, text, runId, sha) {
     out += `S${TAB}no${TAB}${why}${TAB}${s}\n`;
   }
   if (over > 0) out += `S${TAB}no${TAB}more than ${maxN} approvals in one message (limit ${maxN})${TAB}${over} extra segment(s)\n`;
-  if (seg.length === 1 && new Set(acc.split(/[ \t\n]+/).filter((x) => x !== '')).size < 2) return no;
+  if (!multiRun && seg.length === 1 && new Set(acc.split(/[ \t\n]+/).filter((x) => x !== '')).size < 2) return no;
   let mode = 'no'; let quiet = '';
   for (const a of acc.split(/[ \t\n]+/).filter((x) => x !== '')) if (`\n${rj}`.includes(` ${a}`) || `\n${rj}`.includes(`\n${a}`)) veto = true;
   if (veto) { /* no */ } else if (nok >= 2 || (nok >= 1 && nnop === 0)) mode = 'yes';
@@ -364,12 +397,16 @@ export function approvalScanLatest(ctx, runId) {
 
 /** `approval_scan_report SCAN NRECORDED`: the user-facing lines of a multi-approval message. @param {string | null} scan @param {number} nrec */
 export function approvalScanReport(scan, nrec) {
-  if (scan === null || !scan.includes(`M${TAB}yes${TAB}`) || scan.includes(`${TAB}quiet`)) return '';
+  if (scan === null) return '';
+  // A410: a segment refused because several runs wait is always named, with the run names to type (also when nothing else in the message approved)
+  if (!scan.includes(`M${TAB}yes${TAB}`) || scan.includes(`${TAB}quiet`)) {
+    return scan.split('\n').map((l) => l.split(TAB)).filter((f) => f[0] === 'S' && f[1] === 'run').slice(0, 10).map((f) => `runs: not recorded: ${(f[3] ?? '').slice(0, 60)}: ${f[2] ?? ''}\n`).join('');
+  }
   let t = 0; let k = 0;
   /** @type {string[]} */ const m = [];
   for (const l of scan.split('\n')) {
     const f = l.split(TAB);
-    if (f[0] !== 'S' || f[1] === 'ans') continue;
+    if (f[0] !== 'S' || f[1] === 'ans' || f[1] === 'other') continue;
     t++;
     if (f[1] === 'ok') k++; else m.push(`multi: not recorded: ${(f[3] ?? '').slice(0, 60)}: ${f[2] ?? ''}`);
   }
@@ -598,7 +635,11 @@ export function requestApproval(ctx, id0, kind0) {
       // A402: one waiver of the not-mutated row accepts the whole list, and nothing else
       const nmf = notMutatedFinding(ctx, wr);
       if (nmf !== null && wg.includes(nmf.id)) rows += `${rows === '' ? '' : '\n'}   this one approval accepts the criteria the minutes cap left without a claim mutant: ${nmf.text}; they are recorded as not mutated, accepted by the user, and the run goes on with the same cap. It does not cover a surviving mutant, a claim killed only by an error, or any SECRETS or SECURITY finding`;
-      if (wg.length > 1) rows +=`${rows === '' ? '' : '\n'}   this one decision covers ${wg.length} findings of the same rule in ${wr.slice(wr.lastIndexOf('/') + 1)}: ${wg.slice(0, 3).join(' ')} ... (detail: that gate record and the report); the lead records it with: agent.sh waive ${id} ${kind.slice(6)} --group --reason TEXT`.replace(' ... (detail', '... (detail');
+      // A408: the surviving mutants of a tests review: each one listed, and the one approval covers exactly them
+      const sv = recordSurvivors(ctx, wr);
+      if (sv.some((x) => x.id === kind.slice(6))) {
+        rows += `${rows === '' ? '' : '\n'}   this one approval accepts the ${wg.length} surviving mutant(s) of ${wr.slice(wr.lastIndexOf('/') + 1)} in writing, and nothing else:${sv.map((x) => `\n     ${x.id}: ${x.text}`).join('')}\n   it does not cover another finding of that record, a criterion left without a claim mutant, or any SECRETS or SECURITY finding; the lead records it with: agent.sh waive ${id} ${kind.slice(6)} --group --reason TEXT`;
+      } else if (wg.length > 1) rows +=`${rows === '' ? '' : '\n'}   this one decision covers ${wg.length} findings of the same rule in ${wr.slice(wr.lastIndexOf('/') + 1)}: ${wg.slice(0, 3).join(' ')} ... (detail: that gate record and the report); the lead records it with: agent.sh waive ${id} ${kind.slice(6)} --group --reason TEXT`.replace(' ... (detail', '... (detail');
     }
   }
   if (kind === 'scope' && plan !== null) rows = scopeExceptionRows(ctx, id, plan);
@@ -612,7 +653,10 @@ export function requestApproval(ctx, id0, kind0) {
   else out += `QUESTIONS:\n1. Approve ${kind} for ${id}?\n`;
   if (steps !== '') out += `${steps}\n`;
   if (rows !== '') out += `${rows}\n`;
-  const first = kindWords(kind).split(' ')[0];
+  // A410 (issue 402): while other runs wait, the reply must name this run, so every phrase shown here carries the run id
+  const waitRuns = id === '-' ? [] : otherWaitingRuns(ctx, id).map((o) => o.id);
+  const runSfx = waitRuns.length > 0 ? ` ${id}` : '';
+  const first = `${kindWords(kind).split(' ')[0]}${runSfx}`;
   if (tr) {
     out += bs(`   seçenekler: approve | reject (onay için "approve ${first}" yazın, vazgeçmek için "reject")\n   kabul edilen onay sözcükleri: ${bytesBack(approvalPhrases(ctx))} (tür sözcüğüyle birlikte, örn. "approve ${first}"; bunlardan başka yalnızca şu sözcükler: ${APPROVAL_FILLERS}); ya da yanıtın tamamı tek bir tam cümle: ${bytesBack(approvalExample(kind))}; başka herhangi bir sözcük yanıtı belirsiz yapar: onay sayılmaz ve soru yeniden sorulur\n   önerilen: yok (karar kullanıcıya ait)\n   neden: ${bytesBack(approvalWhy(ctx, kind, bound, true))}\n`);
   } else {
@@ -620,9 +664,10 @@ export function requestApproval(ctx, id0, kind0) {
   }
   // A202 item 31: several open requests are answered by one message, one exact phrase per comma or line
   const says = [...new Set(approvalPendingPairs(ctx, id).map(([t, k]) => `${t} ${k}`))].sort()
-    .map((p) => approvalSay(ctx, p.slice(0, p.indexOf(' ')), p.slice(p.indexOf(' ') + 1)));
+    .map((p) => `${approvalSay(ctx, p.slice(0, p.indexOf(' ')), p.slice(p.indexOf(' ') + 1))}${p.startsWith('- ') ? '' : runSfx}`);
   const sy = [...new Set(says)].slice(0, 8).join(',').replace(/,/g, ', ');
   if (sy.includes(',')) out += `   several open requests: one message answers them, one phrase per comma or line: ${sy}\n`;
+  if (waitRuns.length > 0) out += `   several runs wait for an approval (${[id, ...waitRuns].sort().join(' ')}): name the run in your reply, for example "approve ${first}"; a reply that names no run approves nothing of a plain kind\n`;
   ctx.out(out);
   return 0;
 }
@@ -776,7 +821,9 @@ export function approveOne(ctx, id, kind0, st) {
   // A106: single-use is per capture event (session + time + hash), never per text: the same words answer a later request.
   const cid = `${session}:${time}:${csha}`;
   const multi = st.multiSha === csha && ` ${st.multiOk ?? ''} `.includes(` ${id}|${kind} `);
-  if (!textHasApproval(ctx, text, words, id) && !multi) {
+  // A410: while other runs wait, the whole reply approves here only when it names this run; else only the segment scan (approvalMultiScan) decides
+  const whole = textHasApproval(ctx, text, words, id) && (id === '-' || otherWaitingRuns(ctx, id).length === 0 || ` ${approvalNorm(`${text}\n`)} `.includes(` ${approvalNorm(id)} `));
+  if (!whole && !multi) {
     fail(`approval refused: the user's words contain no approval phrase for ${words} (an explicit approval phrase from approval.phrases and the kind word '${kindWords(words)}', and no other word; the question stays pending)`);
   }
   if (src === 'prompt_capture') {
