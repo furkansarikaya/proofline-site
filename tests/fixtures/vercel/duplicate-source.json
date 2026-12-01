@@ -1,0 +1,12 @@
+{
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [{ "key": "X-Test-Header", "value": "one" }]
+    },
+    {
+      "source": "/(.*)",
+      "headers": [{ "key": "X-Other-Header", "value": "two" }]
+    }
+  ]
+}

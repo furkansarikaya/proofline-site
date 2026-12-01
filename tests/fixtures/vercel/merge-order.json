@@ -1,0 +1,12 @@
+{
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [{ "key": "X-Merge", "value": "merge-first" }]
+    },
+    {
+      "source": "/(.*)\\.md",
+      "headers": [{ "key": "x-merge", "value": "merge-second" }]
+    }
+  ]
+}
