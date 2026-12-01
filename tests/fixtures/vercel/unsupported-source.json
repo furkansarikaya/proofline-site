@@ -1,0 +1,8 @@
+{
+  "headers": [
+    {
+      "source": "/docs/:path*",
+      "headers": [{ "key": "X-Test-Header", "value": "one" }]
+    }
+  ]
+}

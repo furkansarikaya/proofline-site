@@ -1,0 +1,8 @@
+{
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [{ "key": "sEt-CoOkIe", "value": "id=1" }]
+    }
+  ]
+}
