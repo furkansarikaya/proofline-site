@@ -156,4 +156,11 @@ choice between plans, a scope change with options) and `dispatch.sh`'s failover 
 `failover: ask`: `agent.sh ask <ID> [--file F]` (lead only; stdin or the file; a leading `QUESTIONS:` line
 is dropped; at least one `N. ` question) stores `questions/NNN.md` with `from` and `asked_at`, sets
 `awaiting_input: true` and ledgers it, so `questions`, `answer` and `next` treat it like a specialist's.
+`agent.sh ask <ID> --deviations <FINDING-ID>[,...] --reason TEXT` (A414) has the control plane write the
+known-deviations question itself (one `DEVIATION:` line per finding with its stable key); the user's
+"accept deviations" lets `agent.sh waive <ID> <FINDING-ID>` record a later finding of the same gate and key
+without a new approval. `request-approval <ID> plan` (A417) writes the same kind of question for the `info` rows
+`DESIGN GAP: <design line>; reason: <why>` of the latest architect and designer results (`DEVIATION: <row> kind=design
+... key=<design line key>`); after "accept deviations" a later finding located at one of those design lines (same
+file, line content and place; any gate but SECRETS and SECURITY) is waived the same way.
 While a question is pending, `CODE_DONE` FAILS and `next` points to it.

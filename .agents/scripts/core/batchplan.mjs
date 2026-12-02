@@ -26,7 +26,7 @@ import { latin1Buf } from './wirebytes.mjs';
 import { lintState } from './configset.mjs';
 import { lintWarning } from './commandsprop.mjs';
 import { codexRoles, permissionLine, sandboxPermission } from './codexsandbox.mjs';
-import { describeStanding, readStanding } from './standing.mjs';
+import { DOC_PREF_RULE, SPLIT_PREF_RULE, describeStanding, docPreference, docPreferenceCovers, readStanding, splitPreferenceBound } from './standing.mjs';
 import { BATCH_SIBLING_COVER } from './siblingscope.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -256,22 +256,24 @@ function lintTask(ctx, pk, id, file, cls) {
   const kinds = paths.map((p) => [pk.testOrFixture(p) ? 'test' : pk.pathKind(p), p]);   // A364: a test or fixture path is neither code nor content for the limit
   const code = kinds.filter((k) => k[0] === 'code').length;
   const cont = kinds.filter((k) => k[0] === 'content').length;
-  const cl = kinds.filter((k) => k[0] === 'content').map((k) => k[1]).slice(0, 4).join(' ');
   let max = Number(ctx.config().get(`pipelines.${cls}.max_scope_paths`, '15'));
   if (!Number.isInteger(max) || max < 1) max = 15;
-  if (code > max) {
+  // A419 item 5: the user's standing split preference (option c of an earlier split question, typed) covers a task up to its bound; never a CRITICAL task
+  if (code > max && !(code <= splitPreferenceBound(ctx, cls))) {
     const ceil = code + Math.floor((code + 1) / 2);
     out.push([id, 'split', `The task names ${code} code paths (${cont} content or document paths are not counted); the ${cls} limit is ${max}. Split it? Otherwise the freeze would stop and ask.`,
-      `a) split it into at least ${Math.floor((code + max - 1) / max)} tasks (task-author) [recommended]|b) proceed without splitting, up to ${ceil} code paths (more than that asks again at freeze)`, 'a', String(ceil)]);
+      `a) split it into at least ${Math.floor((code + max - 1) / max)} tasks (task-author) [recommended]|b) proceed without splitting, up to ${ceil} code paths (more than that asks again at freeze)${cls === 'CRITICAL' ? '' : `|c) as b, and keep it as my standing preference: a later ${cls} task up to ${ceil} code paths is not split and not asked; typed answer only, undone with: revoke ${SPLIT_PREF_RULE}`}`, 'a', String(ceil)]);
   }
-  if (cont > 0) {
-    out.push([id, 'exempt', `The task names ${cont} content or document path(s) (${cl}${cont > 4 ? ', ...' : ''}). A document has no RED/GREEN to show, so the plan needs a tdd_exemption for each, or a test. Which?`,
-      'a) tdd_exemption with a specific reason per path, verified by the check the task names [recommended]|b) a test for each path (the plan names it)', 'a', '-']);
+  // A416 (issue 408 AC-3): with the user's standing preference the document and content paths it covers are not asked (the plan carries a tdd_exemption with a specific reason
+  // per path, as with option a); a path it does not cover (an .mdx page can hold code) is still asked. Without the preference the question is the one it always was.
+  const pref = cont > 0 ? docPreference(ctx) : null;
+  const asked = kinds.filter((k) => k[0] === 'content' && (pref === null || !docPreferenceCovers(k[1]))).map((k) => k[1]);
+  if (asked.length > 0) {
+    const n = asked.length; const shownPaths = asked.slice(0, 4).join(' ');
+    out.push([id, 'exempt', `The task names ${n} content or document path(s) (${shownPaths}${n > 4 ? ', ...' : ''}). A document has no RED/GREEN to show, so the plan needs a tdd_exemption for each, or a test. Which?`,
+      `a) tdd_exemption with a specific reason per path, verified by the check the task names [recommended]|b) a test for each path (the plan names it)|c) as a, and keep it as my standing preference for prose documents (.md, .rst, .adoc, ADRs among them; never a file that holds code or data): not asked again; typed answer only, undone with: revoke ${DOC_PREF_RULE}`, 'a', '-']);
   }
-  if (lt(text).some(impliesDependency)) {
-    out.push([id, 'dep', 'The task reads as if it adds or changes a dependency. A new dependency needs your own approval, which this batch does not cover. Which?',
-      'a) no new dependency: the task uses what exists [recommended]|b) a dependency is needed: park the task until you decide it yourself', 'a', '-']);
-  }
+  // A416 (issue 408 AC-4): a task whose text declares a new dependency is not in the batch (plan(), `needsOwnRun`); its `deprun` question (a new kind: an older batch's `dep` b still parks) is asked there, for the left-out task
   // acceptance criteria
   let g = false; let ac = 0; let vague = '';
   for (const l of lt(text)) {
@@ -318,6 +320,38 @@ function lintTask(ctx, pk, id, file, cls) {
       'a) keep COMPLEX [recommended]|b) STANDARD (you take the lighter review)|c) another class: say which in your answer', 'a', '-']);
   }
   return out;
+}
+
+const DEP_QUESTION = 'This task is left out of the batch because its text reads as declaring a new dependency, which needs your own approval that a batch does not cover. Is that reading right?';
+/** @param {string} id */
+const depOptions = (id) => `a) yes: leave it out and run it alone with /proofline run ${/^(?:GH|GL)-([0-9]+)$/.exec(id)?.[1] ?? id} [recommended]|b) no, the task adds no dependency: the next batch-plan of these tasks takes it back in (your typed answer only; a dependency it does add is still asked in its run)`;
+/**
+ * A416 review round 1: did the user, in the batch in force, answer b to the `deprun` question of task ID by a typed message that is still intact in the prompt history, not older
+ * than the summary that asked, and that the `batch-answer` parser still reads as b for THAT question (the checks of carryAnswers)? Returns the message file name, or ''.
+ * @param {Context} ctx @param {Previous} prev @param {string} id
+ */
+function depOverride(ctx, prev, id) {
+  if (prev.id === '') return '';
+  /** @type {string[] | null} */ let a = null;
+  for (const f of prev.answers) if (f[1] === id && f[3] === 'deprun') a = f;
+  if (a === null || a[4] !== 'b') return '';
+  const msg = a[6] ?? '';
+  const hist = `${sharedDirOf(ctx, 'prompts')}/history`;
+  if (msg === '' || /[/\\]/.test(msg) || !isFile(`${hist}/${msg}`)) return '';
+  const q = prev.lint.find((f) => f[0] === a[2] && f[1] === id && f[2] === 'deprun');
+  if (q === undefined) return '';
+  const at = Number(msg.slice(0, msg.indexOf('-')));
+  if (!Number.isInteger(at) || at < prev.at) return '';
+  const raw = rd(`${hist}/${msg}`);
+  if (!/[^ \t\n\v\f\r]/.test(raw) || raw.startsWith('<task-notification>')) return '';
+  const low = asciiLower(raw).replace(/\n/g, ' ').replace(/ +/g, ' ');
+  return answerLetter(low, saysAllRecommended(low), q) === 'b' ? msg : '';
+}
+
+/** A416: why a task that declares a new dependency is not in the batch, with the command that runs it alone (`/proofline run 48` for GH-48). @param {string} id */
+function needsOwnRun(id) {
+  const n = /^(?:GH|GL)-([0-9]+)$/.exec(id);
+  return `its text declares a new dependency, which needs your own approval; a batch does not cover it, so it is left out: run it as a single task with /proofline run ${n ? n[1] : id}`;
 }
 
 /** The tab-separated rows of an agent command's output. @param {string} out */
@@ -547,10 +581,19 @@ function plan(ctx, argv, stage) {
   }
   // what a batch never runs: CRITICAL, class unknown, and whatever depends on an excluded task or on a task nobody finishes
   /** @type {Map<string, string>} */ const ex = new Map();
+  /** @type {string[]} A416: the tasks that declare a new dependency */ const ownRun = [];
+  /** @type {Map<string, string>} A416 review round 1: a task the user said adds no dependency (typed answer b of its `deprun` question): the message */ const depBack = new Map();
+  // A355: what the batch in force knew when it was planned, read before it is archived: the user's pre-flight answers and the scope list each was given for
+  const prev = previousAnswers(ctx, bd);
   const inSel = new Set(sel);
   for (const x of info) {
     if (x.cls === 'CRITICAL') ex.set(x.id, 'class CRITICAL (keeps its per-task approvals)');
     else if (x.cls === '-') ex.set(x.id, 'class unknown (fail closed)');
+    else if (lt(rd(/** @type {string} */ (tf(x.id)))).some(impliesDependency)) {
+      const back = depOverride(ctx, prev, x.id);
+      if (back !== '') depBack.set(x.id, back);
+      else { ex.set(x.id, needsOwnRun(x.id)); ownRun.push(x.id); }
+    }
   }
   for (let ch = true; ch;) {
     ch = false;
@@ -598,8 +641,6 @@ function plan(ctx, argv, stage) {
     if (best < 0) die('the batch is refused; nothing was written');
     emitted.add(kept[best].id); orderList.push(kept[best]);
   }
-  // A355: what the batch in force knew when it was planned, read before it is archived: the user's pre-flight answers and the scope list each was given for
-  const prev = previousAnswers(ctx, bd);
   // a batch that did work goes to history; an unworked plan is simply replaced
   mkdirSync(bd, { recursive: true });
   const nonEmpty = (/** @type {string} */ f) => { try { return statSync(f).size > 0; } catch { return false; } };
@@ -613,6 +654,8 @@ function plan(ctx, argv, stage) {
   const pk = new PathKinds(ctx);
   /** @type {string[][]} */ const raw = [];
   for (const x of kept) raw.push(...lintTask(ctx, pk, x.id, /** @type {string} */ (tf(x.id)), x.cls));
+  // A416 review round 1: the dependency reading is a word match and can be wrong; the user (only by a typed answer) can say so, and the next batch-plan takes the task back
+  for (const t of ownRun) raw.push([t, 'deprun', DEP_QUESTION, depOptions(t), 'a', '-']);
   // lint_known (A202, item 27): blocking findings that runs on this machine recorded, whose run did not touch the place and that are not on the user's known-issues list
   const cand = tabRows(agentCall(ctx, ['known-issue-candidates']).out).slice(0, 8);
   for (const c of cand) {
@@ -627,7 +670,7 @@ function plan(ctx, argv, stage) {
   for (const r of tabRows(agentCall(ctx, ['design-rationales', '-']).out)) { const [rp, rs] = r; const rl = r.slice(2).join('\t'); if (rp && rs === 'unapproved' && rl) accept.push(['R', rp, '-', rl]); }
   if (accept.length > 0) {
     raw.push(['batch', 'accept', `Accept for THIS batch only the ${accept.length} expected finding(s) and DESIGN.md rationale(s) listed under "Expected known issues and rationales"? A listed finding then stops no task of the batch that does not touch its file, and a listed rationale is approved when its run asks for it. SECRETS and SECURITY findings are never accepted this way, and anything not listed still asks. One decision for the whole list.`,
-      'a) no: each stays blocking and is asked when it appears [recommended]|b) yes: accept the whole list for this batch', 'a', '-']);
+      `a) no: each stays blocking and is asked when it appears [recommended]|b) yes: accept the whole list for this batch${accept.some((a) => a[0] === 'R') ? `|c) as b, and keep each listed DESIGN.md rationale for this project while its exact line stays (a changed line is asked again; findings stay for this batch only); typed answer only, undone with: revoke <pattern>` : ''}`, 'a', '-']);
   }
   // A200: the code paths each task names (content and document paths are left out): a task that shares one with an earlier task that is not merged waits for it
   /** @type {string[]} */ const pathRows = [];
@@ -695,6 +738,16 @@ function plan(ctx, argv, stage) {
       for (const r of rows) o(r);
     }
   }
+  // A416 (issue 408 AC-4): a task that declares a new dependency is named before the questions; the section exists only when there is one, so another batch writes the summary it always wrote
+  if (ownRun.length > 0) {
+    o('\n## Needs its own run: a new dependency (A416)\n\n');
+    for (const t of ownRun) o(`- ${t}: ${needsOwnRun(t)}\n`);
+    o('If the reading is wrong, answer its `deprun` question below with b; the next batch-plan of these tasks then takes it back in.\n');
+  }
+  if (depBack.size > 0) {
+    o('\n## Taken back in: you said no new dependency (A416)\n\n');
+    for (const [t, m] of depBack) o(`- ${t}: its text reads as declaring a new dependency, but you answered b (no dependency) in your message ${m}; a dependency it does add is still asked in its run\n`);
+  }
   o('\n## Pre-flight questions (plan-lint, A200)\n\n');
   if (lintRows.length > 0) {
     o('These are the questions the plan of each task would raise at freeze, asked now so that no task parks on them overnight. Answer with the letters ("Q1 a, Q2 b"), in your own words ("Q1: do not split", "Q3 hayir"), or "all recommended". Your message is recorded as it is (agent.sh batch-answer) and applied when each plan freezes; a question you leave open is asked again at freeze, as before. An answer is never an approval of anything else.\n\n');
@@ -722,14 +775,14 @@ function plan(ctx, argv, stage) {
     o(`- lint commands: <none set>; proposal: ${lp.length > 0 ? lp.join('; ') : 'nothing discovered (proofline doctor --commands)'}\n`);
     o(`- WARNING: ${lintWarning(ctx)}. Your approval of this batch records the proposal above when it has one (proofline doctor --apply-commands); this is a warning, not a stop\n`);
   }
-  // A372 (issue 338 U2), A386: the Codex worker permission, shown only when a role runs on Codex or the failover is on (a batch without Codex writes the summary it always wrote, same bytes)
+  // A372 (issue 338 U2), A386, A415: the Codex worker permission, shown only when a role runs on Codex or the failover is on (a batch without Codex writes the summary it always wrote, same bytes)
   {
     const perm = sandboxPermission(ctx.config());
     const onCodex = codexRoles(ctx.config());
     if (onCodex.length > 0 || perm.failover) {
-      o('\n## Codex sandbox permission (A372, A386)\n\n');
+      o('\n## Codex sandbox permission (A372, A386, A415)\n\n');
       o(`- ${permissionLine(perm)} (the failover is off by default; you set it, in .agents/config.yaml)\n`);
-      for (const r of onCodex) o(`- role ${r} runs on Codex: the same reach as a Claude worker (workspace, git folder, $TMPDIR, network, loopback test server); the proofline hooks guard both\n`);
+      for (const r of onCodex) o(`- role ${r} runs on Codex: the same reach as a Claude worker (no OS sandbox: your account's files, network, a browser, a loopback test server); the proofline hooks guard both\n`);
     }
   }
   o('\n## Stop rules\n\n');

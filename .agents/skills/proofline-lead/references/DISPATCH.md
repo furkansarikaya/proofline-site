@@ -77,7 +77,7 @@ FINDINGS:                                             fix rounds and gate re-run
 | id | severity (blocking\|info) | path:line | finding | evidence |
 |---|---|---|---|---|
 | ... |
-FILES_CHANGED: <paths changed in the previous round>  fix rounds and gate re-runs only
+FILES_CHANGED: <paths changed in the previous round>  fix rounds and gate re-runs only (a re-run gate: its `changed_since=` line of `next`, A413)
 ANSWERS:                                              restart after NEEDS_INPUT only: the user's answers verbatim, numbered as the questions
 1. <user's answer text>
 STOP: <one sentence: when to stop and return>
@@ -133,6 +133,6 @@ Exactly one per run at a time, and only in this worktree.
 ## 5. Codex lead
 
 A Codex lead needs `.git` write access to create the task branch. In interactive use, approve the git
-commands; in headless use, run the lead with `danger-full-access`. Dispatched workers retain
-`workspace-write` plus access to the run directory. Product-code ownership is still enforced by the
+commands; in headless use, run the lead with `danger-full-access`. Dispatched Codex workers run without
+the OS sandbox (`-s danger-full-access`, A415), as Claude workers do. Product-code ownership is still enforced by the
 proofline hooks and gates.

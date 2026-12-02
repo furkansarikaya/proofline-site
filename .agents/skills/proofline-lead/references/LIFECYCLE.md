@@ -99,7 +99,11 @@ Design roles run before the plan, only when their condition holds (D9):
 Architect and data_architect may run in parallel; the designer after the architect when both run.
 `destructive: yes` from data_architect: classify CRITICAL now if the run is lower.
 
-Plan: follow the plan-contract skill in team mode. Paste the returned sections unchanged. Then
+Plan: follow the plan-contract skill in team mode. Paste the returned sections (architect, data architect,
+designer) unchanged. Write `PLAN.md` directly with the Write tool on its literal path `.agents/runs/<ID>/PLAN.md`
+(one call, the whole file; a later fix is an Edit of that file): never assemble it from files under
+`.agents/local/scratch/` (the hook refuses them during a run) or through a variable path (`$R/PLAN.md` cannot be
+resolved); scratch files of a run go under `.agents/runs/<ID>/scratch/` (A416). Then
 `node <plan-contract-skill-dir>/scripts/validate-plan.mjs .agents/runs/<ID>/PLAN.md .agents/runs/<ID>/TASK.md
 --class <CLASS> --repo .` exits 0; fix the plan, never the task. `PLAN.md` carries the mandatory
 `## Assumptions` register (`none` or the table): what the plan relies on without a verified claim, carrying
@@ -129,6 +133,11 @@ endpoint, form handler, CLI argument, queue consumer, webhook) without a `## Val
   records the approval from the user's reply (approval phrase and kind word). After the reply run
   `A next <ID>`; when it still asks for the approval, the answer was a refusal or a change request: revise
   the plan and ask again.
+- Design lines the plan cannot meet (A417): the plan request also lists, as numbered lines, every `info` row
+  `DESIGN GAP: <design line>; reason: <why>` of the latest architect and designer results, and the control plane
+  writes them once as a deviations question (options "accept deviations" | "widen the task" | "stop"). Relay the
+  whole request; the user's answer to that question is recorded like any answer. After "accept deviations", a later
+  finding located at one of those design lines is recorded with `A waive <ID> <FINDING-ID>` and no new request.
 - An unverified `high`-risk assumption blocks the freeze (A79). `A freeze <ID>` refuses and records one
   question per such assumption (`ASSUMPTION: <id>@<hash>`, the D13 `ask` machinery); relay it verbatim
   (`A questions <ID>`, RESULT NEEDS_INPUT). The user answers `accept <id>` BEFORE the freeze (the destructive, scope and delivery approvals come later and do not cover it; for example `accept AS-1`; the answer is recorded as theirs,

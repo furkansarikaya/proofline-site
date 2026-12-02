@@ -5,7 +5,7 @@
 // A finding is waived by a listed known issue, an accepted batch finding or a ledger-bound waiver (the persistent key included), all decided here (4B).
 import { asciiLower } from './shellglob.mjs';
 import { createHash } from 'node:crypto';
-import { readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fail, unsupported } from './errors.mjs';
 import { baselineFingerprint, gateFingerprint, pathFingerprint } from './fingerprint.mjs';
 import { catFile, git, objectExists, sortUnique, trackedPaths, untrackedPaths } from './git.mjs';
@@ -20,7 +20,9 @@ import { pathMatches } from './scope.mjs';
 import { EXECUTABLE_CODE_DEFAULT } from './pathkind.mjs';
 import { parseReviewBudget, reviewLoopClock, reviewMinutesUsed } from './testreviewbudget.mjs';
 import { now } from './clock.mjs';
-import { designSurfacePaths, strictTestPath, uiPathHit, ecosystemSets, pipelineClassValid, pipelineClass, pipelineDeclared, pipelineNeeds, riskGateFocuses, riskNames, riskPaths, tierEffective } from './signals.mjs';
+import { recordCellLines, visualCellLines } from './rerunscope.mjs';
+import { designSurfacePaths, strictTestPath, uiPathHit, ecosystemSets, pipelineClassValid, pipelineClass, pipelineDeclared, pipelineNeeds, riskGateFocuses, riskNames, riskPaths, riskSignals, tierEffective } from './signals.mjs';
+import { probePerformance, probeVisual } from './probes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -285,18 +287,147 @@ export function findingWaived(ctx, dir, rec, finding) {
   if (all.length === 0) return false;
   const rs = hashOnce(ctx, rec);
   const base = rec.slice(rec.lastIndexOf('/') + 1);
-  let ck = '';
-  for (const n of boundNames(ctx, dir, 'waivers', 'waive$', all)) {
+  const bound = boundNames(ctx, dir, 'waivers', 'waive$', all);
+  for (const n of bound) {
     const f = `${dir}/waivers/${n}`;
     if (gateField(ctx, f, 'gate_record') === base && gateField(ctx, f, 'gate_record_sha256') === rs && gateField(ctx, f, 'finding') === finding) return true;
-    // the same finding on a later record of the same gate (a re-run): the waiver carries the finding's persistent key
-    const wk = gateField(ctx, f, 'finding_key');
-    if (wk !== '' && gateField(ctx, f, 'gate') === gate) {
-      if (ck === '') ck = findingWaiverKey(ctx, rec, finding);
-      if (ck !== '' && ck === wk) return true;
+  }
+  return carriedWaiver(ctx, dir, rec, finding, bound) !== '';
+}
+
+/**
+ * A414 (issues 409 and 410): the earlier ledger-bound waiver that covers FINDING of REC because it was given for the same finding on an earlier record of the same gate: the
+ * same stable key (gate, focus, file, the content of the finding's line and its place among equal lines; never the reviewer's wording or the finding id, which change between
+ * rounds). The waiver's own key is computed from ITS gate record (unchanged since: the hash the waiver recorded), never read from a field an agent could edit. Several findings
+ * on one line share a key: the record may carry at most as many of them as one earlier record had waived findings with that key, else none is carried (it cannot be told which one
+ * is new; the safe side). SECRETS and SECURITY never reach here. '' when none. @param {Context} ctx @param {string} dir @param {string} rec @param {string} finding @param {string[]} bound
+ */
+export function carriedWaiver(ctx, dir, rec, finding, bound) {
+  const gate = gateField(ctx, rec, 'gate');
+  if (gate === 'SECRETS' || gate === 'SECURITY') return '';
+  if (gate === 'VERIFY') { const v = visualEntryWaiver(ctx, dir, rec, finding, bound); if (v !== '') return v; }
+  const same =bound.filter((n) => gateField(ctx, `${dir}/waivers/${n}`, 'gate') === gate);
+  if (same.length === 0) return '';
+  const ck = findingWaiverKey(ctx, rec, finding);
+  if (ck === '') return '';
+  /** @type {Map<string, Set<string>>} */ const perRecord = new Map();
+  let first = '';
+  for (const n of same) {
+    const f = `${dir}/waivers/${n}`;
+    const wr = gateField(ctx, f, 'gate_record');
+    if (!/^[0-9]{3}-[A-Z_]+\.yaml$/.test(wr)) continue;
+    const wrec = `${gatesDir(dir)}/${wr}`;
+    if (!isFile(wrec) || hashOnce(ctx, wrec) !== gateField(ctx, f, 'gate_record_sha256')) continue;
+    const fid = gateField(ctx, f, 'finding');
+    if (!blockingFindingIds(ctx, wrec).includes(fid) || findingWaiverKey(ctx, wrec, fid) !== ck) continue;
+    const s = perRecord.get(wr) ?? new Set(); s.add(fid); perRecord.set(wr, s);
+    if (first === '') first = n;
+  }
+  if (first === '') return '';
+  const most = Math.max(...[...perRecord.values()].map((s) => s.size));
+  const here = blockingFindingIds(ctx, rec).filter((x) => findingWaiverKey(ctx, rec, x) === ck).length;
+  return here <= most ? first : '';
+}
+
+/** The run-relative path a finding's location names (`.agents/runs/<ID>/` and a `:line` suffix dropped). @param {string} loc @param {string} id */
+function runRelative(loc, id) {
+  let p = loc.replace(/ /g, '');
+  const m = /:[0-9]+(?:-[0-9]+)?$/.exec(p);
+  if (m) p = p.slice(0, m.index);
+  const pre = `.agents/runs/${id}/`;
+  return p.startsWith(pre) ? p.slice(pre.length) : p;
+}
+const VISUAL_REPORT = 'reviews/visual-proof/report.json';
+
+/**
+ * A417 (issue 410 AC-3): the QA waiver that covers a VERIFY finding about the visual-proof entry (its location is reviews/visual-proof/report.json), or ''. In GH-48 the user waived
+ * QA-17 (the focus_order items of the report) and was asked again for VERIFY-1 ("AC-3 MISSING: its visual-proof entry is failed") about the same report. The tie is mechanical:
+ * the waived finding is a blocking row of a QA visual record (unchanged since the waiver: its recorded sha256) located at the report; that record keeps one digest per measured
+ * cell (`visual_cell:`, A413) and they equal the cells of the report as it is NOW, on the same fingerprint as the VERIFY record; EVERY blocking row of that record at the report
+ * was waived by the user for that record; and the VERIFY record has no more findings at the report than that record had. A record without cell digests (written before A413), a
+ * re-measured or edited report, another fingerprint or another file: asked as now (Core invariant 6). SECRETS and SECURITY never reach here (Core invariant 2).
+ * @param {Context} ctx @param {string} dir @param {string} rec @param {string} finding @param {string[]} bound
+ */
+function visualEntryWaiver(ctx, dir, rec, finding, bound) {
+  const id = dir.slice(dir.lastIndexOf('/') + 1);
+  const at = (/** @type {string} */ r, /** @type {string} */ f) => runRelative((findingRows(ctx, r).find((x) => x.split('|')[0] === f) ?? '').split('|')[2] ?? '', id) === VISUAL_REPORT;
+  if (!blockingFindingIds(ctx, rec).includes(finding) || !at(rec, finding)) return '';
+  const here = blockingFindingIds(ctx, rec).filter((x) => at(rec, x)).length;
+  let report = null;
+  try { report = JSON.parse(readFileSync(`${dir}/${VISUAL_REPORT}`, 'latin1')); } catch { return ''; }
+  const cur = visualCellLines(report).sort();
+  if (cur.length === 0) return '';
+  const fp = gateField(ctx, rec, 'fingerprint');
+  for (const n of bound) {
+    const f = `${dir}/waivers/${n}`;
+    if (gateField(ctx, f, 'gate') !== 'QA') continue;
+    const wr = gateField(ctx, f, 'gate_record');
+    if (!/^[0-9]{3}-QA\.yaml$/.test(wr)) continue;
+    const wrec = `${gatesDir(dir)}/${wr}`;
+    if (!isFile(wrec) || hashOnce(ctx, wrec) !== gateField(ctx, f, 'gate_record_sha256')) continue;
+    if (gateField(ctx, wrec, 'focus') !== 'visual' || fp === '' || gateField(ctx, wrec, 'fingerprint') !== fp) continue;
+    const fid = gateField(ctx, f, 'finding');
+    if (!blockingFindingIds(ctx, wrec).includes(fid) || !at(wrec, fid)) continue;
+    const cells = recordCellLines(ctx, wrec).sort();
+    if (cells.length !== cur.length || cells.some((c, i) => c !== cur[i])) continue;
+    const there = blockingFindingIds(ctx, wrec).filter((x) => at(wrec, x));
+    const waived = (/** @type {string} */ x) => bound.some((m) => gateField(ctx, `${dir}/waivers/${m}`, 'gate_record') === wr && gateField(ctx, `${dir}/waivers/${m}`, 'gate_record_sha256') === hashOnce(ctx, wrec) && gateField(ctx, `${dir}/waivers/${m}`, 'finding') === x);
+    if (!there.every(waived) || here > there.length) continue;
+    // review: the failing entries the VERIFY finding names (its measured ids, checks and criteria) must all be entries the waived QA findings named; none named, or one more, is asked
+    const textOf = (/** @type {string} */ r, /** @type {string} */ x) => (findingRows(ctx, r).find((y) => y.split('|')[0] === x) ?? '').split('|')[3] ?? '';
+    const want = visualEntriesNamed(report, textOf(rec, finding));
+    const have = new Set(there.flatMap((x) => [...visualEntriesNamed(report, textOf(wrec, x))]));
+    if (want.size === 0 || [...want].some((e) => !have.has(e))) continue;
+    return n;
+  }
+  return '';
+}
+
+/** @param {string} s */
+const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/**
+ * A417 review: the failing measured items of REPORT a finding's TEXT names: an item by its id (`M-254`), every failing item of a check it names (`focus_order`), and every
+ * failing item of a criterion it names (`AC-3`). Read from the text only to NARROW the carry (an entry the text does not name is never added). @param {any} report @param {string} text
+ * @returns {Set<string>} the ids of the failing items
+ */
+function visualEntriesNamed(report, text) {
+  /** @type {Set<string>} */ const out = new Set();
+  const items = Array.isArray(report?.measured) ? report.measured.filter((m) => m && m.status === 'fail' && typeof m.id === 'string') : [];
+  const word = (/** @type {string} */ w) => new RegExp(`(^|[^A-Za-z0-9_-])${reEsc(w)}($|[^A-Za-z0-9_])`).test(text);
+  for (const m of items) {
+    const crit = Array.isArray(m.criteria) ? m.criteria.filter((c) => typeof c === 'string') : [];
+    if (word(m.id) || (typeof m.check === 'string' && m.check !== '' && word(m.check)) || crit.some((c) => word(c))) out.add(m.id);
+  }
+  return out;
+}
+
+/**
+ * A414: the findings of the latest record of each required gate that an earlier waiver carries (no waiver of their own on that record), with their current text: the completion
+ * report names each one, so a carried decision stays visible to the user. @param {Context} ctx @param {string} dir
+ * @returns {Array<{ gate: string, id: string, text: string, waiver: string }>}
+ */
+export function carriedFindings(ctx, dir) {
+  /** @type {Array<{ gate: string, id: string, text: string, waiver: string }>} */ const out = [];
+  const bound = boundNames(ctx, dir, 'waivers', 'waive$', listNames(`${dir}/waivers`, /^[0-9]{3}-.*\.yaml$/));
+  if (bound.length === 0) return out;
+  for (const g of requiredGates(ctx, dir)) {
+    if (g === 'SECRETS' || g === 'SECURITY') continue;
+    const rec = gateLatestFile(ctx, dir, g, '-');
+    if (rec === '' || !isFile(rec)) continue;
+    const base = rec.slice(rec.lastIndexOf('/') + 1);
+    for (const id of blockingFindingIds(ctx, rec)) {
+      const own = bound.some((n) => gateField(ctx, `${dir}/waivers/${n}`, 'gate_record') === base && gateField(ctx, `${dir}/waivers/${n}`, 'finding') === id);
+      if (own) continue;
+      const w = carriedWaiver(ctx, dir, rec, id, bound);
+      if (w === '') continue;
+      const textOf = (/** @type {string} */ r, /** @type {string} */ f) => (findingRows(ctx, r).find((x) => x.split('|')[0] === f) ?? '').split('|')[3] ?? '';
+      const text = textOf(rec, id);
+      // the same words as the waived finding were carried before A414 too; a reworded one is named with its new text
+      const was = textOf(`${gatesDir(dir)}/${gateField(ctx, `${dir}/waivers/${w}`, 'gate_record')}`, gateField(ctx, `${dir}/waivers/${w}`, 'finding'));
+      if (text !== was) out.push({ gate: g, id, text, waiver: w });
     }
   }
-  return false;
+  return out;
 }
 
 /** `git hash-object --stdin` of a text without a final newline (macOS and GNU sed keep a missing final newline missing; the key must equal the one `waive` computes). @param {string} text */
@@ -322,33 +453,90 @@ export function findingKey(ctx, fp, loc0, txt) {
   return `${path0}~${blobId(wordsOf(txt)).slice(0, 12)}`;
 }
 
+/** The leading rule or category code of a finding's text (A414): the first `R002`, `C003`, `F004`, `N3` (one to three capitals and one to four digits, the first of a `C003/C004` list), else a leading test-trust category (`over_budget`, `real_wait`, ...); '' when the text starts with neither. @param {string} txt */
+export function findingCode(txt) {
+  const t = txt.replace(/^[ \t]+/, '');
+  const cat = /^(over_budget|real_wait|clock_not_injected|not_measured|hollow|slow|flaky_[a-z_]+)(?![A-Za-z0-9_])/;
+  const m = /^([A-Z]{1,3})([0-9]{1,4})(?![A-Za-z0-9])/.exec(t);
+  if (m) {
+    // review round 2: F, S and N ids are a review's own sequential finding numbers (they restart at F001 every review, test-trust DIFF.md), not rules: such an id is a code
+    // only together with the category word right after it (`F004 over_budget`); without one there is no code
+    if (!SEQUENTIAL_ID.test(m[1])) return `${m[1]}${m[2]}`;
+    const c = cat.exec(t.slice(m[0].length).replace(/^[ \t:,-]+/, ''));
+    return c ? `${m[1]}${m[2]} ${c[1]}` : '';
+  }
+  const c = cat.exec(t);
+  return c ? c[1] : '';
+}
+/** The prefixes of sequential finding ids (not rule or criterion codes). */
+const SEQUENTIAL_ID = /^[FSN]$/;
+
 /**
  * `finding_waiver_key RECORD FINDING-ID`: the persistent identity of a finding, so that a waiver follows the finding and not the gate record; empty when
- * no order can be told (the waiver then binds the record only, the safe side).
- * @param {Context} ctx @param {string} rec @param {string} fid
+ * no order can be told (the waiver then binds the record only, the safe side). A414 (issues 409 and 410): the gate, its focus, the file, the content of the cited
+ * line or of every line of a cited range (trimmed; not its number: an edit above it keeps the key), the place of that content among equal (trimmed) contents of the file,
+ * and the finding's leading rule or category code (`findingCode`): the reviewer's wording and the finding id change between rounds, its code does not. A finding with no
+ * code keeps its words in the key (as before A414), so a reworded finding without a code is asked again; text only narrows a match, never widens it. A finding with no
+ * readable, non-blank line or range of a file has no key. @param {Context} ctx @param {string} rec @param {string} fid
  */
 export function findingWaiverKey(ctx, rec, fid) {
+  return ctx.once(`waiver-key:${rec}:${hashOnce(ctx, rec)}:${fid}`, () => {
+    const row = findingRows(ctx, rec).find((r) => r.split('|')[0] === fid);
+    if (row === undefined) return '';
+    const cols = row.split('|');
+    const loc = (cols[2] ?? '').replace(/ /g, '');
+    const fp = gateField(ctx, rec, 'fingerprint');
+    const fc = gateField(ctx, rec, 'focus');
+    if (!loc.includes(':')) return '';
+    const p = loc.slice(0, loc.lastIndexOf(':'));
+    const m = /^([0-9]+)(?:-([0-9]+))?$/.exec(loc.slice(loc.lastIndexOf(':') + 1));
+    if (m === null || p === '') return '';
+    const from = Number(m[1]); const to = m[2] === undefined ? from : Number(m[2]);
+    if (!(from >= 1 && to >= from && to - from < 2000)) return '';
+    const text = treeText(ctx, `${fp}:${p}`);
+    if (text === null) return '';
+    const lines = text.split('\n').map((l) => l.replace(/^[ \t\n\v\f\r]*/, '').replace(/[ \t\n\v\f\r]*$/, ''));
+    if (to > lines.length) return '';
+    const content = lines.slice(from - 1, to).join('\n');
+    if (!/[^ \t\n\v\f\r]/.test(content)) return '';
+    // the place among equal (trimmed) contents before it, counted on the same trimmed form the key hashes
+    let ord = 0;
+    for (let i = 0; i + (to - from) < from - 1; i++) if (lines.slice(i, i + (to - from) + 1).join('\n') === content) ord++;
+    const code = findingCode(cols[3] ?? '');
+    const what = code !== '' ? `code ${code}` : `words ${wordsOf(cols[3] ?? '')}`;
+    return blobId(`${gateField(ctx, rec, 'gate')}\t${fc === '' ? '-' : fc}\t${p}@${blobId(content).slice(0, 12)}\t${ord}\t${what}\n`);
+  });
+}
+
+/**
+ * A417 (issue 410 AC-6): the key of a design line: the file, the trimmed content of the line (or of every line of a range) and its place among equal trimmed contents; no gate,
+ * no wording. The plan approval's deviations question keys each design line the plan cannot meet with it, and a later finding located at that same line has the same key. ''
+ * when LOC is not a readable, non-blank line or range of TEXT. @param {string} loc `path:N` or `path:N-M` @param {string | null} text the file's content
+ */
+export function designLineKey(loc, text) {
+  const l = loc.replace(/ /g, '');
+  if (!l.includes(':') || text === null) return '';
+  const p = l.slice(0, l.lastIndexOf(':'));
+  const m = /^([0-9]+)(?:-([0-9]+))?$/.exec(l.slice(l.lastIndexOf(':') + 1));
+  if (m === null || p === '') return '';
+  const from = Number(m[1]); const to = m[2] === undefined ? from : Number(m[2]);
+  if (!(from >= 1 && to >= from && to - from < 2000)) return '';
+  const lines = text.split('\n').map((x) => x.replace(/^[ \t\n\v\f\r]*/, '').replace(/[ \t\n\v\f\r]*$/, ''));
+  if (to > lines.length) return '';
+  const content = lines.slice(from - 1, to).join('\n');
+  if (!/[^ \t\n\v\f\r]/.test(content)) return '';
+  let ord = 0;
+  for (let i = 0; i + (to - from) < from - 1; i++) if (lines.slice(i, i + (to - from) + 1).join('\n') === content) ord++;
+  return blobId(`design\t${p}@${blobId(content).slice(0, 12)}\t${ord}\n`);
+}
+
+/** A417: the design-line key of finding FID of REC: its location read in the record's own fingerprint tree (`designLineKey`); '' when it has none. @param {Context} ctx @param {string} rec @param {string} fid */
+export function findingDesignKey(ctx, rec, fid) {
   const row = findingRows(ctx, rec).find((r) => r.split('|')[0] === fid);
   if (row === undefined) return '';
-  const cols = row.split('|');
-  const loc = (cols[2] ?? '').replace(/ /g, '');
-  const txt = cols[3] ?? '';
-  const fp = gateField(ctx, rec, 'fingerprint');
-  const fc = gateField(ctx, rec, 'focus');
-  const k = findingKey(ctx, fp, loc, txt);
-  let n = loc.includes(':') ? loc.slice(loc.lastIndexOf(':') + 1) : loc;
-  n = n.replace(/-[^]*$/, '');
-  if (!/^[0-9]+$/.test(n)) return '';
-  if (loc === n) return '';
-  const lt = treeLine(ctx, fp, loc);
-  if (lt === '') return '';
-  let ord = 0;
-  if (Number(n) > 1) {
-    const text = catFile(ctx, `${fp}:${loc.slice(0, loc.lastIndexOf(':'))}`);
-    if (text !== null) { const lines = text.split('\n'); for (let i = 0; i < Number(n) - 1 && i < lines.length; i++) if (lines[i] === lt) ord++; }
-  }
-  const line = `${gateField(ctx, rec, 'gate')}\t${fc === '' ? '-' : fc}\t${k}\t${ord}\t${wordsOf(txt)}\n`;
-  return blobId(line);
+  const loc = (row.split('|')[2] ?? '').replace(/ /g, '');
+  if (!loc.includes(':')) return '';
+  return designLineKey(loc, treeText(ctx, `${gateField(ctx, rec, 'fingerprint')}:${loc.slice(0, loc.lastIndexOf(':'))}`));
 }
 
 /** `[ -s FILE ]` @param {string} file */
@@ -556,6 +744,41 @@ function gateAmendCarry(ctx, dir, id, gate, mode, now) {
   return validGateFile(ctx, dir, id, last) && gateInputsUnchanged(ctx, dir, last, gate, mode, now) ? last : '';
 }
 
+/**
+ * A419 item 1: an UNSUPPORTED record of a risk focus is carried over a later round like a pass, so `next` does not dispatch the same focus again only to learn that the tool is still
+ * missing. Such a record is always a missing tool, parser or file: an INCONCLUSIVE measurement and `risk.unsupported: block` make the record a FAIL (record.mjs), and those are never
+ * carried. It stays reported (UNSUPPORTED, unproven, in the completion report). Only the visual and performance focuses are carried (their capability has a probe, the one `record`
+ * uses to refuse an UNSUPPORTED); contract, migration and the others always run again. The focus runs again when its capability appears, when `risk.unsupported` is `block` now,
+ * when a risk of the focus has a `content` pattern, when a path the round changed matches the focus's paths or is a diff signal of it, when the record has no manifest, or when it
+ * holds a blocking or INCONCLUSIVE row (in doubt it runs, Core invariant 6). Never for SECRETS or SECURITY (Core invariant 2).
+ * @param {Context} ctx @param {string} dir @param {string} rec @param {string} gate @param {string} focus
+ */
+function unsupportedCarried(ctx, dir, rec, gate, focus) {
+  // review round 1: only a focus whose missing capability the control plane can probe again (visual: a browser, performance: a benchmark setup); every other focus runs again
+  const probe = UNSUPPORTED_PROBES[focus];
+  if (probe === undefined || gate === 'SECRETS' || gate === 'SECURITY') return false;
+  if (gateField(ctx, rec, 'result') !== 'unsupported') return false;
+  const cfg = ctx.config();
+  if (cfg.get('risk.unsupported', 'report') === 'block') return false;   // re-read at carry time: `block` makes an UNSUPPORTED blocking, never carried
+  if (fileLines(ctx, rec).some((l) => /^finding: [^|]*\|blocking\|/.test(l) || /INCONCLUSIVE/.test(l))) return false;
+  if (probe(ctx) !== '') return false;
+  // the same read-set rule as the pass carry (focusUntouched): a content signal of the focus is never carried; a changed path under the focus's paths runs it again
+  let pats = '';
+  for (const n of riskNames(ctx)) {
+    if (cfg.get(`risk.${n}.check`, '') !== focus) continue;
+    if (cfg.get(`risk.${n}.content`, '') !== '') return false;
+    pats += ` ${riskPaths(ctx, dir, n)}`;
+  }
+  const delta = manifestDelta(ctx, dir, rec);
+  if (delta === null) return false;
+  if (pats.trim() !== '' && delta.some((p) => pathMatches(p, pats))) return false;
+  const sig = new Set(riskSignals(ctx, dir).filter((s) => s.source === 'diff' && cfg.get(`risk.${s.name}.check`, '') === focus).map((s) => s.path));
+  return !delta.some((p) => sig.has(p));
+}
+
+/** A419 review round 1: the focuses whose missing capability has a probe (A102); an UNSUPPORTED of any other focus is not carried. @type {Record<string, (ctx: Context) => string>} */
+const UNSUPPORTED_PROBES = { visual: probeVisual, performance: probePerformance };
+
 /** `status_rank` @param {string} s */
 export function statusRank(s) { return s === 'pass' || s === 'unsupported' ? 0 : s === 'waived' ? 1 : s === 'pass_low' ? 2 : s === 'missing' ? 3 : s === 'stale' ? 4 : 5; }
 
@@ -570,8 +793,9 @@ export function gateFocusStatus(ctx, dir, id, gate, focus, mode, now) {
   if (last === '') return 'missing';
   if (!validGateFile(ctx, dir, id, last)) return 'stale';
   if (gateField(ctx, last, key) !== now) {
-    const carried = mode !== 'strict' && gateField(ctx, last, 'result') === 'pass'
-      && (focusUntouched(ctx, dir, last, focus, mode, now) || (focus === '-' && gateInputsUnchanged(ctx, dir, last, gate, mode, now)));
+    const carried = mode !== 'strict' && ((gateField(ctx, last, 'result') === 'pass'
+      && (focusUntouched(ctx, dir, last, focus, mode, now) || (focus === '-' && gateInputsUnchanged(ctx, dir, last, gate, mode, now))))
+      || unsupportedCarried(ctx, dir, last, gate, focus));
     if (!carried) return 'stale';
   }
   switch (gateField(ctx, last, 'result')) {
@@ -641,6 +865,15 @@ export function gateDeps(ctx, dir, gate) {
 
 // ---- fix rounds -----------------------------------------------------------------------------------------------------------------
 
+/**
+ * A file of a fingerprint tree (`<tree>:<path>`), read once per invocation (A414: the stable waiver key reads the records of every earlier waiver; a tree id names
+ * immutable content, so the cache cannot go stale). @param {Context} ctx @param {string} spec @returns {string | null}
+ */
+function treeText(ctx, spec) {
+  if (!/^[0-9a-f]{7,64}:/.test(spec)) return catFile(ctx, spec);
+  return ctx.once(`tree-text:${spec}`, () => catFile(ctx, spec));
+}
+
 /** `tree_line FINGERPRINT PATH:LINE`: the text of that line in that tree ('' when unknown). @param {Context} ctx @param {string} fp @param {string} loc */
 function treeLine(ctx, fp, loc) {
   const colon = loc.lastIndexOf(':');
@@ -648,7 +881,7 @@ function treeLine(ctx, fp, loc) {
   let n = colon < 0 ? loc : loc.slice(colon + 1);
   n = n.replace(/-[^]*$/, '');
   if (!/^[0-9]+$/.test(n) || Number(n) <= 0 || p === loc) return '';
-  const text = catFile(ctx, `${fp}:${p}`);
+  const text = treeText(ctx, `${fp}:${p}`);
   if (text === null) return '';
   const lines = text.split('\n');
   return lines[Number(n) - 1] ?? '';

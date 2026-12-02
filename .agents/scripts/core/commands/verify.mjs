@@ -22,6 +22,7 @@ import { controlPlaneOnly, pipelineClass, pipelineDeclared, pipelineNeeds, pipel
 import { inKnowledgeScope } from '../scope.mjs';
 import { asciiLower, expandWords, pathMatches } from '../shellglob.mjs';
 import { taskType } from '../taskfile.mjs';
+import { codexSessionsDir } from '../codexsandbox.mjs';
 import { acceptedPlanHashes } from '../siblingscope.mjs';
 
 /** @typedef {import('../context.mjs').Context} Context */
@@ -136,6 +137,13 @@ export function classifyChanges(ctx, id, dir, maps, allow) {
 }
 
 /**
+ * A416 (issue 410 AC-5, issue 408 AC-6): the folders a specialist's browser tool writes its snapshots into (`.playwright-mcp/page-<time>.yml`). An UNTRACKED path under one is
+ * printed as ignored tool output and does not stop the scope check; a tracked path there, and every other untracked path outside the scope, still does. Only this check
+ * ignores it: classifyChanges (diff-digest), the archive and a commit see the path as before.
+ */
+const TOOL_OUTPUT_DIRS = Object.freeze(['.playwright-mcp/']);
+
+/**
  * `verify_scope ID [ALLOW-KNOWLEDGE]`. Returns the exit status.
  * @param {Context} ctx @param {string} id @param {boolean} allowArg
  */
@@ -154,13 +162,16 @@ export function verifyScope(ctx, id, allowArg) {
   const cp = [];
   const installed = [];
   const unexpected = [];
+  const toolOutput = [];
   for (const c of classifyChanges(ctx, id, dir, maps, allow)) {
     if (c.cls === 'control-plane') cp.push(c.path);
     else if (c.cls === 'installed') installed.push(c.path);
+    else if (c.cls === 'unexpected' && c.type === 'untracked' && TOOL_OUTPUT_DIRS.some((d) => c.path.startsWith(d))) toolOutput.push(c.path);
     else if (c.cls === 'unexpected') unexpected.push(c.path);
   }
   if (cp.length) ctx.out(`control-plane files changed under .agents/ (not task changes, outside the plan scope):\n${cp.map((x) => `  ${x}\n`).join('')}`);
   if (installed.length) ctx.out(`installed proofline files changed (not task changes, outside the plan scope):\n${installed.map((x) => `  ${x}\n`).join('')}`);
+  if (toolOutput.length) ctx.out(`ignored tool output (untracked files a browser tool left; ignored by this scope check only, never by archive or commit; do not commit them):\n${toolOutput.map((x) => `  ${x}\n`).join('')}`);
   if (unexpected.length) {
     ctx.err(`unexpected or unmapped task-introduced paths:\n${unexpected.map((x) => `${x}\n`).join('')}`);
     if (unexpected.some((x) => x === 'AGENTS.md' || x === 'CLAUDE.md')) ctx.err('AGENTS.md/CLAUDE.md here holds text besides the proofline block (or is a symlink, or has no markers): that is project rules every agent reads, so it is a product change. Name the file in the plan scope (amendment and refreeze), or move that text out and keep only the proofline block.\n');
@@ -472,8 +483,7 @@ function validEvidenceFile(ctx, id, dir, file, role) {
   if (canon !== role) return false;
   const session = f('codex_session_id');
   if (session !== '') {
-    const given = ctx.env.CODEX_SESSION_DIR;
-    const base = given !== undefined && given !== '' ? given : `${ctx.env.HOME ?? ''}/.codex/sessions`;
+    const base = codexSessionsDir(ctx.env);   // A415: CODEX_SESSION_DIR, else the sessions folder of the Codex config the worker read (CODEX_HOME, else ~/.codex)
     if (isDirectory(base)) {
       if (session.includes('\\') || session.includes('\n')) throw unsupported('session id with a backslash');
       const r2 = procRun('grep', ['-RFl', `"${session}"`, base], ctx);

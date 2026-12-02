@@ -4,6 +4,7 @@
 // consumes and the hashes it records. Messages and the order of the checks and of the writes are those of agent.sh 0.0.47: the freeze consumes
 // approvals, so nothing is consumed before the last check has passed.
 import { appendFileSync, existsSync, lstatSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { SPLIT_PREF_RULE, docPreference, docPreferenceCovers, splitPreferenceBound } from './standing.mjs';
 import { fail } from './errors.mjs';
 import { approvedBatchTask, findApproval, latestRequest } from './approvals.mjs';
 import { lintWarning } from './commandsprop.mjs';
@@ -212,9 +213,16 @@ function splitCheck(ctx, id, cls, n, max) {
   const tok = splitToken(ctx, dir, n);
   const st = splitState(ctx, dir, tok);
   const ba = batchAnswerRow(ctx, id, 'split');
-  if (ba !== null && ba[0] === 'b' && /^[0-9]+$/.test(ba[1]) && n <= Number(ba[1])) {
+  if (ba !== null && (ba[0] === 'b' || ba[0] === 'c') && /^[0-9]+$/.test(ba[1]) && n <= Number(ba[1])) {
     ctx.err(`note: ${n} code paths exceed the ${cls} limit of ${max}; freezing without splitting on the user's batch answer ${ba[2]} (up to ${ba[1]})\n`);
     led(ctx, id, 'split_override', '-', '-', `scope_paths=${n} max=${max} class=${cls} answer=batch:${ba[2]}`);
+    return;
+  }
+  // A419 item 5: the user's standing split preference (verified against the user's typed answer at every use), up to its bound; never a CRITICAL run
+  const sp = splitPreferenceBound(ctx, cls);
+  if (n <= sp) {
+    ctx.err(`note: ${n} code paths exceed the ${cls} limit of ${max}; freezing without splitting on your standing preference ${SPLIT_PREF_RULE} (up to ${sp}; revoke: "revoke ${SPLIT_PREF_RULE}")\n`);
+    led(ctx, id, 'split_override', '-', '-', `scope_paths=${n} max=${max} class=${cls} answer=standing:${SPLIT_PREF_RULE}:${sp}`);
     return;
   }
   if (st.startsWith('accepted')) {
@@ -626,7 +634,10 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
   if (nd !== '') {
     ctx.err(`warning: PLAN.md scope has document path(s) without tdd_exemption:${nd}; the implementer cannot show RED/GREEN for a document, so add 'tdd_exemption: <specific reason, 20+ characters>' to each (or a test that proves it, for example design-sync finding the drift first and then passing clean); a plan fixed later costs an amendment and a refreeze (A197)\n`);
     const ba = batchAnswerRow(ctx, id, 'exempt');
-    if (ba !== null) ctx.err(`note: the user answered the batch pre-flight question ${ba[2]} for ${id} with option ${ba[0]} (a: document paths take a tdd_exemption with a specific reason; b: each needs a test); the plan follows it (A200)\n`);
+    if (ba !== null) ctx.err(`note: the user answered the batch pre-flight question ${ba[2]} for ${id} with option ${ba[0]} (a or c: document paths take a tdd_exemption with a specific reason; b: each needs a test); the plan follows it (A200)\n`);
+    // A416 (issue 408 AC-3): the user's standing preference, in a batch or a single run: the same exemption, still one specific reason per path, never for a file that holds code
+    const pref = docPreference(ctx);
+    if (ba === null && pref !== null && nd.trim().split(' ').every(docPreferenceCovers)) ctx.err(`note: your standing preference ${pref.rule} applies to these path(s): the plan gives each a tdd_exemption with a specific reason (A416); revoke it with the message "revoke ${pref.rule}"\n`);
   }
   // A366 (issue 338 U9): a task of an approved batch freezes with an empty lint that is not declared none: a warning, never a refusal
   const lintW = lintWarning(ctx);
