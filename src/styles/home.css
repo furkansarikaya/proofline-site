@@ -132,11 +132,13 @@
   font-weight: 500;
 }
 
-/* A command block of a step: the surface ground and a 1px --rule outline, no radius, no button. */
+/* A command block of a step: the surface ground and a 1px --rule outline, no radius, no button. Lines keep their breaks and wrap at every width, so the block never scrolls sideways. */
 .home-call {
   margin: 0;
   padding: 18px 20px;
   overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   border: 1px solid var(--rule);
   background: var(--surface);
   color: var(--ink);
@@ -215,12 +217,5 @@
 
   .home-tab {
     display: none;
-  }
-}
-
-@media (max-width: 720px) {
-  .home-call {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
 }

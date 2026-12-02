@@ -16,13 +16,13 @@ import { experimental_AstroContainer as AstroContainer } from 'astro/container';
 import { load } from 'cheerio';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
-import YAML from 'yaml';
 import { startServer } from '../scripts/serve-dist.mjs';
 import { ENV_KEYS } from '../src/lib/indexing.ts';
 import { CONTACT_PAGE, EMAIL_ADDRESS, OWNER, TEXT_KEYS as LIB_TEXT_KEYS, readContactContent } from '../src/lib/contact.ts';
 import { ORIGIN } from '../src/lib/meta.ts';
 import { MENU, menu } from '../src/lib/nav.ts';
 import { PAIRS, alternates, contentHash, createIndex, isStale, switcherTarget } from '../src/lib/translations.ts';
+import { statementsOf, styleRules, sizeCanExceed, reaches, propsOf, leaves, frontmatterOf, SIZE_PROPERTIES } from './page-helpers.mjs';
 import { makeTempDir, removeTempDirs, sweepStale } from './temp-dirs.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -74,15 +74,7 @@ const OTHER_PAGES = ['get-started/index.html', 'tr/baslarken/index.html', 'claud
 const squash = (text) => text.replace(/\s+/g, ' ').trim();
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
-/** The frontmatter of a contact content file as the page imports it. */
-function frontmatterOf(lang) {
-  const match = /^---\n([\s\S]*?)\n---\n/.exec(read(CONTENT_FILE[lang]));
-  assert.ok(match, `${CONTENT_FILE[lang]} starts with a frontmatter block`);
-  return YAML.parse(match[1]);
-}
 
-/** The leaf key paths of a parsed frontmatter. */
-const leaves = (value, prefix = '') => Object.entries(value).flatMap(([k, v]) => (v !== null && typeof v === 'object' && !Array.isArray(v) ? leaves(v, `${prefix}${k}.`) : [`${prefix}${k}`]));
 const get = (object, key) => key.split('.').reduce((v, k) => v[k], object);
 
 /** A repository root that holds the English content file (when given), where the translation stamp of the Turkish page looks for it. */
@@ -95,259 +87,8 @@ function fixtureRoot({ english = null } = {}) {
   return dir;
 }
 
-/** The props of every `<tag ...>` element of an Astro source, one object per element: the name of each prop and its text as written (white space squeezed, quotes and braces kept). */
-function propsOf(source, tag) {
-  const found = [];
-  const open = new RegExp(`<${tag}(?=\\s)`, 'g');
-  for (let match = open.exec(source); match !== null; match = open.exec(source)) {
-    const props = {};
-    let i = match.index + match[0].length;
-    for (;;) {
-      while (/\s/.test(source[i])) i += 1;
-      if (source[i] === '>' || (source[i] === '/' && source[i + 1] === '>')) break;
-      const name = /^[\w:-]+/.exec(source.slice(i))?.[0];
-      assert.ok(name, `${tag}: a prop name at offset ${i}`);
-      i += name.length;
-      assert.equal(source[i], '=', `${tag}: ${name} has a value`);
-      i += 1;
-      const start = i;
-      if (source[i] === '"') {
-        i = source.indexOf('"', i + 1) + 1;
-      } else {
-        assert.equal(source[i], '{', `${tag}: ${name} is a string or an expression`);
-        for (let depth = 0; ; i += 1) {
-          if (source[i] === '{') depth += 1;
-          if (source[i] === '}') depth -= 1;
-          if (depth === 0) break;
-          if (source[i] === "'" || source[i] === '"') i = source.indexOf(source[i], i + 1);
-        }
-        i += 1;
-      }
-      props[name] = squash(source.slice(start, i));
-    }
-    found.push(props);
-  }
-  return found;
-}
-
-const SKIPPED_AT_RULES = /^@(?:-\w+-)?(?:font-face|keyframes|property|page|counter-style|font-feature-values|view-transition)\b/i;
-
-/** The parts of a text between top-level `separator` characters: a separator inside a bracket, a parenthesis or a quote does not split. */
-function splitTop(text, separator) {
-  const parts = [];
-  let depth = 0;
-  let quote = '';
-  let start = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text[i];
-    if (quote) {
-      if (c === '\\') i += 1;
-      else if (c === quote) quote = '';
-    } else if (c === '"' || c === "'") quote = c;
-    else if (c === '(' || c === '[') depth += 1;
-    else if (c === ')' || c === ']') depth -= 1;
-    else if (c === separator && depth === 0) {
-      parts.push(text.slice(start, i).trim());
-      start = i + 1;
-    }
-  }
-  parts.push(text.slice(start).trim());
-  return parts.filter((part) => part !== '');
-}
-
-/** The statements of a block body: `{ head, block }`, where `block` is the text between the braces of a statement that has them and null for one that ends with a semicolon. */
-function statementsOf(text) {
-  const found = [];
-  let start = 0;
-  let quote = '';
-  let parens = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text[i];
-    if (quote) {
-      if (c === '\\') i += 1;
-      else if (c === quote) quote = '';
-    } else if (c === '"' || c === "'") quote = c;
-    else if (c === '(') parens += 1;
-    else if (c === ')') parens -= 1;
-    else if (c === ';' && parens === 0) {
-      found.push({ head: text.slice(start, i).trim(), block: null });
-      start = i + 1;
-    } else if (c === '{') {
-      let depth = 0;
-      let inner = '';
-      let j = i;
-      for (; j < text.length; j += 1) {
-        const d = text[j];
-        if (inner) {
-          if (d === '\\') j += 1;
-          else if (d === inner) inner = '';
-        } else if (d === '"' || d === "'") inner = d;
-        else if (d === '{') depth += 1;
-        else if (d === '}') {
-          depth -= 1;
-          if (depth === 0) break;
-        }
-      }
-      found.push({ head: text.slice(start, i).trim(), block: text.slice(i + 1, j) });
-      i = j;
-      start = j + 1;
-    }
-  }
-  if (text.slice(start).trim() !== '') found.push({ head: text.slice(start).trim(), block: null });
-  return found;
-}
-
-/**
- * Every style rule of a stylesheet, in source order, as `{ selectors, declarations, context }`: the rules inside any conditional at-rule (media, supports, layer, container)
- * and the rules and conditional blocks nested inside a rule are all returned, `context` lists the at-rules around a rule, and a declaration is `{ property, value, important }`
- * with the property and the value in lower case and `!important` taken off the value. Keyframes, font faces and the other at-rules without a style rule are left out.
- */
-function styleRules(css) {
-  const rules = [];
-  const walk = (body, rule, context) => {
-    for (const { head, block } of statementsOf(body)) {
-      if (block === null) {
-        if (rule === null || !head.includes(':')) continue;
-        const value = head.slice(head.indexOf(':') + 1).trim();
-        rule.declarations.push({
-          property: head.slice(0, head.indexOf(':')).trim().toLowerCase(),
-          value: value.replace(/\s*!\s*important\s*$/i, '').trim().toLowerCase(),
-          important: /!\s*important\s*$/i.test(value),
-        });
-      } else if (head.startsWith('@')) {
-        if (SKIPPED_AT_RULES.test(head)) continue;
-        const inner = rule === null ? null : { selectors: rule.selectors, declarations: [], context: [...context, head] };
-        if (inner !== null) rules.push(inner);
-        walk(block, inner, [...context, head]);
-      } else {
-        const own = {
-          selectors: splitTop(head, ',').flatMap((selector) => (rule === null ? [selector] : rule.selectors.map((parent) => (selector.includes('&') ? selector.replaceAll('&', parent) : `${parent} ${selector}`)))),
-          declarations: [],
-          context,
-        };
-        rules.push(own);
-        walk(block, own, context);
-      }
-    }
-  };
-  walk(css.replace(/\/\*[\s\S]*?\*\//g, ''), null, []);
-  return rules;
-}
 
 
-/** The properties that set the inline size of a box; `max-width` is not one of them, it can only make a box narrower. */
-const SIZE_PROPERTIES = ['width', 'min-width', 'inline-size', 'min-inline-size'];
-/**
- * The width of the reading column at the viewports a size is read at: the page width less two 20px gutters up to 820px (the narrowest phone is 320px), six of twelve columns from 821px, and
- * 680px from the 1400px wrap on. A size is a straight line of the viewport between these, so the ends of the stretches are read; 820px is not one, a size cannot jump between 820px and 821px.
- */
-const SIZE_SAMPLES = [
-  { column: 280, viewport: 320 },
-  { column: 390, viewport: 821 },
-  { column: 680, viewport: 1400 },
-  { column: 680, viewport: 3840 },
-];
-/** Sizes that never exceed the column, whatever the column is. */
-const SAFE_SIZES = new Set(['auto', 'initial', 'unset', 'inherit', 'revert', 'revert-layer', 'min-content', 'none']);
-/** Pixels in one unit; the font based units are an upper bound for the 16px root and the monospace face of the page. */
-const LENGTH_UNITS = { px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, em: 16, rem: 16, ch: 10, ex: 8, cap: 11, ic: 16, lh: 28, rlh: 28 };
-/**
- * The viewport units, and the container query units read the same way: no stylesheet of the site sets a query container, so a `cq` unit has no container and falls back to the small viewport unit of its axis
- * (cqw and cqi as vw, cqh and cqb as vh, cqmin and cqmax as vmin and vmax). A page that does declare a container is read the same way, on purpose: a `cq` unit is never read as a share of the column.
- */
-const VIEWPORT_WIDTH_UNITS = /^(?:(?:d|s|l)?v(?:w|i)|cq(?:w|i))$/;
-const VIEWPORT_OTHER_UNITS = /^(?:(?:d|s|l)?v(?:h|b|min|max)|cq(?:h|b|min|max))$/;
-
-/**
- * The size, in pixels, that a value of `width` and its kin takes when the column and the viewport are as in `sample`: a number with a unit, a percentage of the column, `calc`, `min`, `max` and
- * `clamp` of those. It throws for what it cannot work out (a custom property, an unknown unit, a keyword in an expression) and gives Infinity for a viewport height.
- */
-function sizeAt(text, { column, viewport }) {
-  const tokens = text.match(/[a-z-]+\(|[(),+*/]|-?\d*\.?\d+(?:e[+-]?\d+)?[a-z%]*|-?[a-z][a-z-]*|\S/g) ?? [];
-  let at = 0;
-  const unreadable = () => { throw new SyntaxError(`cannot work out the size ${text}`); };
-  const closed = () => { if (tokens[at] !== ')') unreadable(); at += 1; };
-  const args = () => {
-    const found = [sum()];
-    while (tokens[at] === ',') { at += 1; found.push(sum()); }
-    closed();
-    return found;
-  };
-  const factor = () => {
-    const token = tokens[at];
-    at += 1;
-    if (token === undefined) return unreadable();
-    if (token === '-') return -factor();
-    if (token === '+') return factor();
-    if (token === '(') { const inner = sum(); closed(); return inner; }
-    if (token.endsWith('(')) {
-      const name = token.slice(0, -1);
-      if (!['calc', 'min', 'max', 'clamp'].includes(name)) return unreadable();
-      const found = args();
-      if (name === 'calc') return found.length === 1 ? found[0] : unreadable();
-      if (name === 'min') return Math.min(...found);
-      if (name === 'max') return Math.max(...found);
-      return found.length === 3 ? Math.max(found[0], Math.min(found[1], found[2])) : unreadable();
-    }
-    const m = /^(-?\d*\.?\d+(?:e[+-]?\d+)?)([a-z%]*)$/.exec(token);
-    if (m === null) return unreadable();
-    const [, digits, unit] = m;
-    const n = Number(digits);
-    if (unit === '') return n;
-    if (unit === '%') return (n / 100) * column;
-    if (VIEWPORT_WIDTH_UNITS.test(unit)) return (n / 100) * viewport;
-    if (VIEWPORT_OTHER_UNITS.test(unit)) return n === 0 ? 0 : Math.sign(n) * Infinity;
-    return Object.hasOwn(LENGTH_UNITS, unit) ? n * LENGTH_UNITS[unit] : unreadable();
-  };
-  const product = () => {
-    let value = factor();
-    while (tokens[at] === '*' || tokens[at] === '/') {
-      const operator = tokens[at];
-      at += 1;
-      const next = factor();
-      value = operator === '*' ? value * next : value / next;
-    }
-    return value;
-  };
-  const sum = () => {
-    let value = product();
-    while (tokens[at] === '+' || tokens[at] === '-') {
-      const operator = tokens[at];
-      at += 1;
-      const next = product();
-      value = operator === '+' ? value + next : value - next;
-    }
-    return value;
-  };
-  const value = sum();
-  if (at !== tokens.length) unreadable();
-  return value;
-}
-
-/** Whether a value of `width`, `min-width`, `inline-size` or `min-inline-size` can make a box wider than the reading column at one of the viewports; a value the check cannot work out (`max-content`, `fit-content`, a custom property) is read as one that can. */
-function sizeCanExceed(value) {
-  if (SAFE_SIZES.has(value)) return false;
-  try {
-    return SIZE_SAMPLES.some((sample) => !(sizeAt(value, sample) <= sample.column));
-  } catch {
-    return true;
-  }
-}
-
-/** The pseudo-classes that depend on a state of the page: a rule for one of them still styles the element, so the state is dropped before the match. */
-const STATE_PSEUDO = /:(?:hover|focus|focus-visible|focus-within|active|visited|link|any-link|target|target-within)(?![\w-])/g;
-const PSEUDO_ELEMENT = /::|:(?:before|after|first-line|first-letter)(?![\w-])/;
-
-/** Whether a selector styles one of the elements; `unreadable` is the answer for a selector the engine cannot read, and the check passes true, so an unknown selector is read as a match and never skipped. */
-function reaches($, elements, selector, unreadable) {
-  if (PSEUDO_ELEMENT.test(selector)) return false;
-  const stateless = selector.replace(STATE_PSEUDO, ':not(.never-matched)');
-  try {
-    return elements.some((el) => $(el).is(stateless));
-  } catch {
-    return unreadable;
-  }
-}
 
 // ---- contact helpers ------------------------------------------------------------------------------------------------------------------------------------
 
@@ -495,10 +236,13 @@ function stackingProblems(at) {
     expect(style.padding === ZERO_BOX && style.margin === ZERO_BOX, `${name} has the padding ${style.padding} and the margin ${style.margin}`);
     expect(style.order === '0' && style.justifyContent === 'normal' && style.alignItems === 'center', `${name} has order ${style.order}, justify-content ${style.justifyContent} and align-items ${style.alignItems}`);
     expect(style.listStyleType === 'none', `${name} shows a list marker (${style.listStyleType})`);
-    // The parts of the row: the link, and the label of the e-mail row. Each has no padding or margin, one order, and the type of the page text (the size and the line height of the body).
+    // The parts of the row: the link, and the label of the e-mail row. Each has no margin and (the link apart) no padding, one order, and the type of the page text (the size and the line height of the body).
     const parts = [['link', row.link], ...(row.label === null ? [] : [['label', row.label]])];
     for (const [what, part] of parts) {
-      expect(part.padding === ZERO_BOX && part.margin === ZERO_BOX, `${name}: the ${what} has the padding ${part.padding} and the margin ${part.margin}`);
+      // The link has the padding above and below that centres one line in 44px (22px less half the line height; the browser takes `lh` in layout units, so 0.05 px); the label has none.
+      const linkPad = 22 - parseFloat(part.lineHeight) / 2;
+      const paddingOk = what === 'link' ? part.padding.split(' ').map(parseFloat).every((value, side) => Math.abs(value - (side % 2 === 0 ? linkPad : 0)) <= 0.05) : part.padding === ZERO_BOX;
+      expect(paddingOk && part.margin === ZERO_BOX, `${name}: the ${what} has the padding ${part.padding} and the margin ${part.margin}`);
       expect(part.order === '0', `${name}: the ${what} has the order ${part.order}`);
       expect(part.fontSize === at.body.fontSize && part.lineHeight === at.body.lineHeight, `${name}: the ${what} is set in ${part.fontSize} on ${part.lineHeight}, the page text in ${at.body.fontSize} on ${at.body.lineHeight}`);
     }
@@ -595,9 +339,10 @@ function expectedBoxes(at, theme) {
       label: row.label === null ? null : {
         ...plain, ...inList, display: 'block', flexShrink: '0', minWidth: 'auto', minHeight: 'auto', whiteSpace: 'nowrap', textWrap: 'nowrap', textWrapMode: 'nowrap', width: row.label.width,
       },
-      // The link is blockified as a flex item and is a flex container itself: the text centred, a target of at least 44 by 44, an address that may break only where the column is too narrow.
+      // The link is an inline block, blockified as a flex item of the row, and no flex container itself (a flex container would drop the space after an inline child of its text): the text
+      // is centred by the padding above and below one line (22px less half a line), a target of at least 44 by 44, an address that may break only where the column is too narrow.
       link: {
-        ...plain, ...inList, display: 'flex', alignItems: 'center', minWidth: '44px', minHeight: '44px', overflowWrap: 'anywhere', textDecorationLine: 'underline', width: row.link.width,
+        ...plain, ...inList, display: 'block', ...sides('padding', [22 - (body * 1.55) / 2, '0px', 22 - (body * 1.55) / 2, '0px']), minWidth: '44px', minHeight: '44px', overflowWrap: 'anywhere', textDecorationLine: 'underline', width: row.link.width,
       },
     };
   });
@@ -609,8 +354,8 @@ function expectedBoxes(at, theme) {
   };
 }
 
-/** A computed value against the expected one: a number is a length in px to 0.01 px, a string is exact. */
-const sameValue = (actual, expected) => (typeof expected === 'number' ? typeof actual === 'string' && /^-?\d+(?:\.\d+)?px$/.test(actual) && Math.abs(parseFloat(actual) - expected) <= 0.01 : actual === expected);
+/** A computed value against the expected one: a number is a length in px to 0.01 px (0.05 px for a padding, which is set in `lh`, a unit the browser takes in layout units), a string is exact. */
+const sameValue = (actual, expected, tolerance = 0.01) => (typeof expected === 'number' ? typeof actual === 'string' && /^-?\d+(?:\.\d+)?px$/.test(actual) && Math.abs(parseFloat(actual) - expected) <= tolerance : actual === expected);
 
 /** The problems of one element: every key of BOX_KEYS against the expected table (a key without an expected value is a problem too, so the table cannot fall behind the keys). */
 function boxMismatches(name, actual, expected) {
@@ -618,7 +363,7 @@ function boxMismatches(name, actual, expected) {
   if (actual === undefined || actual === null || expected === undefined || expected === null) return [`${name}: the box was not read`];
   for (const key of BOX_KEYS) {
     if (!(key in expected)) problems.push(`${name}: no expected value for ${key}`);
-    else if (!sameValue(actual[key], expected[key])) problems.push(`${name} has ${key} ${actual[key]}, ${typeof expected[key] === 'number' ? `${expected[key]}px` : expected[key]} expected`);
+    else if (!sameValue(actual[key], expected[key], /^padding(?:Top|Bottom)$/.test(key) ? 0.05 : 0.01)) problems.push(`${name} has ${key} ${actual[key]}, ${typeof expected[key] === 'number' ? `${expected[key]}px` : expected[key]} expected`);
   }
   return problems;
 }
@@ -750,9 +495,9 @@ const CONTACT_CSS = [
   { selectors: ['.ct-row'], declarations: ['display: flex', 'flex-wrap: wrap', 'align-items: center', 'gap: 0 12px', 'min-height: 44px', 'border-top: 1px solid var(--rule)'] },
   { selectors: ['.ct-row:last-child'], declarations: ['border-bottom: 1px solid var(--rule)'] },
   { selectors: ['.ct-label'], declarations: ['flex: none', 'white-space: nowrap'] },
-  { selectors: ['.ct-link'], declarations: ['display: inline-flex', 'align-items: center', 'min-width: 44px', 'min-height: 44px', 'overflow-wrap: anywhere'] },
+  { selectors: ['.ct-link'], declarations: ['display: inline-block', 'box-sizing: border-box', 'min-width: 44px', 'min-height: 44px', 'padding-block: calc(22px - .5lh)', 'overflow-wrap: anywhere'] },
 ];
-const CONTACT_CSS_DECLARATIONS = 19;
+const CONTACT_CSS_DECLARATIONS = 20;
 
 /** The stylesheet text the table stands for: comments left out, white space squeezed, none around a brace or a semicolon. Case is kept, so `var(--Rule)` is not `var(--rule)`. */
 const canonicalCss = (css) => squash(css.replace(/\/\*[\s\S]*?\*\//g, '')).replace(/\s*([{};])\s*/g, '$1');
@@ -932,7 +677,7 @@ const componentRuns = {};
 /** The component rendered with a content prop that is not valid, one run per language, key and kind of bad value (filled by the setup, read by the component validation test). */
 const badComponentRuns = {};
 const measures = { error: '', links: {}, header: {} };
-const VIEWPORTS = [320, 390, 820, 821, 900, 1000, 1280];
+const VIEWPORTS = [320, 390, 820, 821, 900, 1000, 1001, 1280];
 /**
  * The widths at which the layout of the four rows, the reading column and the paragraph is read (amendment 002): the narrowest phone, 321 (one more than it), the common phones, a tablet,
  * a laptop, the neighbours of each breakpoint of the site (820 and 821 where the grid changes, 1000 and 1001 where the menu changes) and every 20 px from 320 to 1440, so no stretch of
@@ -1300,7 +1045,7 @@ async function renderFixtureRuns(opening) {
   for (const [name, props] of Object.entries(PROP_SETS)) componentRuns[name] = await renderer.renderComponent({ props }).then((html) => ({ html }), (error) => ({ error }));
   // The component rendered with a content prop that the helper must reject: every key of the shape in both languages (the key list of the helper), every kind of bad value.
   for (const lang of ['en', 'tr']) {
-    const from = frontmatterOf(lang);
+    const from = frontmatterOf(CONTENT_FILE[lang]);
     for (const [label, bad] of badContents(from)) badComponentRuns[`${lang}|${label}`] = await renderer.renderComponent({ props: bad.content }).then((html) => ({ html }), (error) => ({ error }));
   }
   // The renders change the working directory of the process, so they run one after the other.
@@ -1435,7 +1180,7 @@ it('contact: both pages carry the language, one H1 equal to the title and the su
     for (const text of [$('title').text(), $('meta[property="og:title"]').attr('content'), $('main').text()]) {
       assert.doesNotMatch(text.toLocaleLowerCase('tr'), /evidence|kan[ıi]t/, `${address}: the page does not hold the evidence word`);
     }
-    const content = frontmatterOf(lang);
+    const content = frontmatterOf(CONTENT_FILE[lang]);
     assert.equal(content.title, H1[lang], `${address}: the content title is the page title`);
     const length = Array.from(content.lead).length;
     assert.ok(length >= 1 && length <= LEAD_MAX[lang], `${address}: the lead is ${length} characters, at most ${LEAD_MAX[lang]}`);
@@ -1502,7 +1247,7 @@ it('contact: each page holds exactly the four owner links in order with the exac
     assert.deepEqual($('main a').toArray().map((a) => a.attribs.href), HREFS, `${address}: the addresses in order`);
     assert.deepEqual($('main a').toArray().map((a) => Object.keys(a.attribs).sort()), HREFS.map(() => ['class', 'href']), `${address}: a link has an address and a class and nothing else (no rel, target, ping)`);
     // The words of the content file are the link texts.
-    const content = frontmatterOf(lang);
+    const content = frontmatterOf(CONTENT_FILE[lang]);
     assert.deepEqual([content.links.github, content.links.linkedin, content.links.medium, content.links.email], TEXTS[lang], `${address}: the content file holds the link texts`);
     // The rule itself: each broken page is found, on a copy of the built page.
     const html = $.html();
@@ -1818,7 +1563,8 @@ it('contact: the last menu item is Contact on every built page in its language a
   };
   for (const [what, items] of Object.entries(broken)) assert.ok(menuProblems(items, 'en').length > 0, `${what} is found`);
   assert.ok(menuProblems(menuOf(page('tr')), 'en').length > 0, 'the Turkish menu is not the English one');
-  // The header does not break at any width: no sideways scroll, and from 821 px the menu is one row between the brand and the tools.
+  // The header does not break at any width: no sideways scroll; from 1001 px the menu is one row between the brand and the tools, and at 821 to 1000 px the header is stacked as at 820 px and
+  // below (the six entries cannot share a row with the brand and the tools): the brand and the tools on the first row, the menu, still in one row, on a second row below them.
   for (const [lang, , address] of PAGES) {
     const header = measured(lang).header;
     for (const width of VIEWPORTS) {
@@ -1829,8 +1575,15 @@ it('contact: the last menu item is Contact on every built page in its language a
       if (width < 821) continue;
       assert.equal(new Set(at.links.map((link) => Math.round(link.top))).size, 1, `${address} at ${width} px: the menu is one row`);
       at.links.forEach((link, i) => { if (i > 0) assert.ok(link.left >= at.links[i - 1].right, `${address} at ${width} px: menu link ${i + 1} does not overlap the one before it`); });
-      assert.ok(at.brand.right <= at.links[0].left, `${address} at ${width} px: the brand ends before the menu`);
-      assert.ok(at.links.at(-1).right <= at.tools.left, `${address} at ${width} px: the menu ends before the tools (${at.links.at(-1).right} > ${at.tools.left})`);
+      if (width <= 1000) {
+        assert.ok(at.links[0].top >= at.brand.bottom && at.links[0].top >= at.tools.bottom, `${address} at ${width} px: the stacked menu lies below the brand and the tools`);
+        assert.ok(at.brand.right <= at.tools.left, `${address} at ${width} px: the brand ends before the tools on the first row`);
+      } else {
+        assert.ok(at.brand.right <= at.links[0].left, `${address} at ${width} px: the brand ends before the menu`);
+        assert.ok(at.links.at(-1).right <= at.tools.left, `${address} at ${width} px: the menu ends before the tools (${at.links.at(-1).right} > ${at.tools.left})`);
+        assert.ok(Math.max(at.brand.top, at.tools.top, at.links[0].top) < Math.min(at.brand.bottom, at.tools.bottom, at.links[0].bottom), `${address} at ${width} px: the brand, the menu and the tools share one row`);
+      }
+      assert.ok(at.links.every((link) => link.bottom - link.top >= 44 && link.right - link.left >= 44), `${address} at ${width} px: every menu link is at least 44 by 44 px`);
     }
   }
 });
@@ -1911,15 +1664,15 @@ it('contact: the alternates function returns the Turkish address for the English
 });
 
 it('contact: the stamp matches the English content file and a stale English file shows the notice', () => {
-  const stamp = frontmatterOf('tr').translatedFrom;
+  const stamp = frontmatterOf(CONTENT_FILE['tr']).translatedFrom;
   assert.deepEqual(Object.keys(stamp).sort(), ['hash', 'page'], 'the stamp holds the page and the hash');
   assert.equal(stamp.page, CONTENT_FILE.en, 'the stamp names the English file');
   assert.match(stamp.hash, /^[0-9a-f]{64}$/, 'the hash is a sha256');
   assert.equal(stamp.hash, contentHash(read(CONTENT_FILE.en)), 'the hash is the one of the English file');
   assert.equal(isStale({ kind: 'site', translatedFrom: stamp }, { root }), false, 'the Turkish page is not stale');
   assert.equal(isStale({ kind: 'site', translatedFrom: { ...stamp, hash: contentHash(`${read(CONTENT_FILE.en)}x`) } }, { root }), true, 'a changed English file makes it stale');
-  assert.equal(frontmatterOf('en').translatedFrom, undefined, 'the English file carries no stamp');
-  assert.deepEqual(leaves(frontmatterOf('tr')).filter((key) => !key.startsWith('translatedFrom')).sort(), leaves(frontmatterOf('en')).sort(), 'both files hold the same key set');
+  assert.equal(frontmatterOf(CONTENT_FILE['en']).translatedFrom, undefined, 'the English file carries no stamp');
+  assert.deepEqual(leaves(frontmatterOf(CONTENT_FILE['tr'])).filter((key) => !key.startsWith('translatedFrom')).sort(), leaves(frontmatterOf(CONTENT_FILE['en'])).sort(), 'both files hold the same key set');
   // The build of the real site prints no stale warning for the Turkish page.
   assert.equal(built.status, 0, `the private build exits 0: ${built.output.slice(-400)}`);
   assert.equal(built.output.includes('/tr/iletisim/: the English source changed'), false, 'the build prints no stale warning');
@@ -1961,7 +1714,7 @@ it('contact: the Turkish page is Turkish prose with its letters intact and the E
   assert.doesNotMatch(trProse, /(?<![\p{L}'’])(the|and|with|then|your|from|where|take|is|are|was|were|this|that|it|in|of|to|a|an|on|for|there|no|choose|or|write)(?![\p{L}])/iu, 'no English function word in the Turkish prose');
   assert.match(trProse, /[çğıöşüÇĞİÖŞÜ]|(?<![\p{L}])(ve|bir|için|ile|ya|da|yok)(?![\p{L}])/u, 'the Turkish paragraph reads as Turkish');
   // Each prose key of the Turkish file reads as Turkish.
-  const tr = frontmatterOf('tr');
+  const tr = frontmatterOf(CONTENT_FILE['tr']);
   for (const key of ['title', 'lead', 'paragraph', 'links.email']) {
     assert.match(get(tr, key), /[çğıöşüÇĞİÖŞÜ]|(?<![\p{L}])(ve|bir|için|sonra|ile|olan|yerine|içinde|veya|ya|da|yok|posta)(?![\p{L}])/iu, `${key} reads as Turkish`);
   }
@@ -1973,7 +1726,7 @@ it('contact: the Turkish page is Turkish prose with its letters intact and the E
     assert.doesNotMatch(text, turkishWords, 'no Turkish word on the English page');
   }
   // The Turkish page is not the English text with Turkish headings: every prose key differs, no English paragraph is repeated, and few words are shared.
-  const en = frontmatterOf('en');
+  const en = frontmatterOf(CONTENT_FILE['en']);
   for (const key of ['title', 'lead', 'paragraph', 'links.email']) assert.notEqual(get(tr, key), get(en, key), `${key} is written in Turkish, not copied`);
   assert.notEqual(proseOf(enPage), trProse, 'the paragraphs differ');
   assert.notEqual(enPage('h1').text(), trPage('h1').text(), 'the headings differ');
@@ -2061,7 +1814,7 @@ it('contact: no tracking, no widget and no address differs by one character', ()
 });
 
 it('contact: readContactContent rejects a missing, non-text or empty value of every key and names the key', () => {
-  const source = frontmatterOf('en');
+  const source = frontmatterOf(CONTENT_FILE['en']);
   assert.deepEqual([...TEXT_KEYS].sort(), leaves(source).sort(), 'the list names every key of the English content file, so a new key must be added here');
   assert.deepEqual([...LIB_TEXT_KEYS].sort(), [...TEXT_KEYS].sort(), 'the module reads the same keys');
   const withValue = (path, value, from = source) => {
@@ -2074,7 +1827,7 @@ it('contact: readContactContent rejects a missing, non-text or empty value of ev
   };
   const named = (key) => (error) => error instanceof Error && error.message === `contact content: missing ${key}`;
   assert.equal(readContactContent(source), source, 'the real English file passes and is returned as it is');
-  const tr = frontmatterOf('tr');
+  const tr = frontmatterOf(CONTENT_FILE['tr']);
   assert.equal(readContactContent(tr), tr, 'the Turkish file passes and is returned as it is, with its translatedFrom stamp');
   assert.deepEqual(Object.keys(tr).sort(), ['lead', 'links', 'paragraph', 'title', 'translatedFrom'], 'the Turkish file holds the stamp besides the keys');
   for (const [name, from] of [['English', source], ['Turkish', tr]]) {
@@ -2099,7 +1852,7 @@ it('contact: readContactContent rejects a missing, non-text or empty value of ev
   // The list is exported in the order the helper reads it: the same order as the list of this file, and of two bad keys the one earlier in the list is named, for every pair of keys.
   assert.deepEqual([...LIB_TEXT_KEYS], TEXT_KEYS, 'the module lists the keys in the order of the page');
   for (const lang of ['en', 'tr']) {
-    const from = frontmatterOf(lang);
+    const from = frontmatterOf(CONTENT_FILE[lang]);
     for (const [i, first] of TEXT_KEYS.entries()) {
       for (const second of TEXT_KEYS.slice(i + 1)) {
         assert.throws(() => readContactContent(contentWith(contentWith(from, second, ''), first, undefined)), named(first), `${lang}: ${first} is named before ${second}`);
@@ -2110,7 +1863,7 @@ it('contact: readContactContent rejects a missing, non-text or empty value of ev
   assert.deepEqual(Object.keys(CONTACT_PAGE), ['en', 'tr'], 'the addresses of the pages list en and then tr');
   let rejected = 0;
   for (const lang of ['en', 'tr']) {
-    const from = frontmatterOf(lang);
+    const from = frontmatterOf(CONTENT_FILE[lang]);
     const bads = badContents(from);
     assert.equal(bads.length, LIB_TEXT_KEYS.length * BAD_VALUES.length + 7, `${lang}: every key meets every kind of bad value, and the group and whole-value cases`);
     for (const [label, bad] of bads) {
@@ -2164,7 +1917,7 @@ it('contact: every prop of both page files is passed and observed', () => {
     assert.equal(run.error, undefined, `${address}: the page renders: ${run.error?.message}`);
     const $ = load(run.value.html);
     const builtPage = page(lang);
-    const content = frontmatterOf(lang);
+    const content = frontmatterOf(CONTENT_FILE[lang]);
     // path: the language of the page, the alternates and the menu entry follow it.
     assert.equal($('html').attr('lang'), lang, `${address}: the language of the page follows its path`);
     assert.deepEqual(alternatesOf($), alternatesOf(builtPage), `${address}: the alternates follow the path`);
@@ -2340,7 +2093,7 @@ it('contact: the pages link one stylesheet and contact.css has no rule that reac
 
 it('contact: contact.css holds exactly the table of rules and declarations, in the source and in the built stylesheet', () => {
   assert.equal(CONTACT_CSS.length, 6, 'the table holds six rules');
-  assert.equal(CONTACT_CSS.reduce((n, rule) => n + rule.declarations.length, 0), CONTACT_CSS_DECLARATIONS, 'the table holds 19 declarations');
+  assert.equal(CONTACT_CSS.reduce((n, rule) => n + rule.declarations.length, 0), CONTACT_CSS_DECLARATIONS, 'the table holds 20 declarations');
   assert.ok(CONTACT_CSS.every((rule) => rule.selectors.length === 1 && rule.declarations.length > 0), 'every rule of the table has one selector and a declaration');
   const source = read('src/styles/contact.css');
   assert.equal(styleRules(source).length, CONTACT_CSS.length, 'the source holds six style rules');
@@ -2636,7 +2389,7 @@ it('contact: main of both pages and the component hold exactly the element tree,
   for (const [lang, , address] of PAGES) {
     const $ = page(lang);
     assert.equal($('main').length, 1, `${address}: one main`);
-    const content = frontmatterOf(lang);
+    const content = frontmatterOf(CONTENT_FILE[lang]);
     const expected = mainTree(columnTree({ title: H1[lang], paragraph: squash(content.paragraph), texts: TEXTS[lang] }));
     const actual = treeOf($('main')[0]);
     assert.equal(elementsOfTree(expected).length, ELEMENTS_IN_COLUMN + 1, `${address}: the expected tree holds main and ${ELEMENTS_IN_COLUMN} elements`);

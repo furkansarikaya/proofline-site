@@ -9,7 +9,6 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { load } from 'cheerio';
-import YAML from 'yaml';
 import { INSTALL_TIME_PATTERNS, checkGuards, pb3State } from '../scripts/lib/guards.mjs';
 import { readPinFacts } from '../scripts/lib/pin-facts.mjs';
 import { ENV_KEYS } from '../src/lib/indexing.ts';
@@ -17,6 +16,7 @@ import { CLAUDE_LINES, CODEX_LINES, FIRST_LINES, GET_STARTED_PAGE, SKILLS_SPAN, 
 import { ORIGIN } from '../src/lib/meta.ts';
 import { PAIRS, alternates, contentHash, isStale, switcherTarget } from '../src/lib/translations.ts';
 import { openRenderer } from './fixtures/get-started/render.mjs';
+import { styleRules, sizeAt, sizeCanExceed, reaches, propsOf, leaves, frontmatterOf, SIZE_PROPERTIES } from './page-helpers.mjs';
 import { makeTempDir, removeTempDirs, sweepStale } from './temp-dirs.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -51,15 +51,7 @@ const squash = (text) => text.replace(/\s+/g, ' ').trim();
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 const normalise = (line) => line.replace(/\s+#.*$/, '').trim();
 
-/** The frontmatter of a get-started content file as the page imports it. */
-function frontmatterOf(lang) {
-  const match = /^---\n([\s\S]*?)\n---\n/.exec(read(CONTENT_FILE[lang]));
-  assert.ok(match, `${CONTENT_FILE[lang]} starts with a frontmatter block`);
-  return YAML.parse(match[1]);
-}
 
-/** The leaf key paths of a parsed frontmatter. */
-const leaves = (value, prefix = '') => Object.entries(value).flatMap(([k, v]) => (v !== null && typeof v === 'object' && !Array.isArray(v) ? leaves(v, `${prefix}${k}.`) : [`${prefix}${k}`]));
 
 /** The pin facts of a fixture root, read by the module of the pin facts itself. */
 const factsOf = (dir) => readPinFacts(join(dir, 'sync', 'pin.json'), join(dir, '.cache', 'sync'));
@@ -112,144 +104,6 @@ function durationProblems(text) {
 
 const PAGE_FILE = { en: 'src/pages/get-started/index.astro', tr: 'src/pages/tr/baslarken/index.astro' };
 
-/** The props of every `<tag ...>` element of an Astro source, one object per element: the name of each prop and its text as written (white space squeezed, quotes and braces kept). */
-function propsOf(source, tag) {
-  const found = [];
-  const open = new RegExp(`<${tag}(?=\\s)`, 'g');
-  for (let match = open.exec(source); match !== null; match = open.exec(source)) {
-    const props = {};
-    let i = match.index + match[0].length;
-    for (;;) {
-      while (/\s/.test(source[i])) i += 1;
-      if (source[i] === '>' || (source[i] === '/' && source[i + 1] === '>')) break;
-      const name = /^[\w:-]+/.exec(source.slice(i))?.[0];
-      assert.ok(name, `${tag}: a prop name at offset ${i}`);
-      i += name.length;
-      assert.equal(source[i], '=', `${tag}: ${name} has a value`);
-      i += 1;
-      const start = i;
-      if (source[i] === '"') {
-        i = source.indexOf('"', i + 1) + 1;
-      } else {
-        assert.equal(source[i], '{', `${tag}: ${name} is a string or an expression`);
-        for (let depth = 0; ; i += 1) {
-          if (source[i] === '{') depth += 1;
-          if (source[i] === '}') depth -= 1;
-          if (depth === 0) break;
-          if (source[i] === "'" || source[i] === '"') i = source.indexOf(source[i], i + 1);
-        }
-        i += 1;
-      }
-      props[name] = squash(source.slice(start, i));
-    }
-    found.push(props);
-  }
-  return found;
-}
-
-const SKIPPED_AT_RULES = /^@(?:-\w+-)?(?:font-face|keyframes|property|page|counter-style|font-feature-values|view-transition)\b/i;
-
-/** The parts of a text between top-level `separator` characters: a separator inside a bracket, a parenthesis or a quote does not split. */
-function splitTop(text, separator) {
-  const parts = [];
-  let depth = 0;
-  let quote = '';
-  let start = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text[i];
-    if (quote) {
-      if (c === '\\') i += 1;
-      else if (c === quote) quote = '';
-    } else if (c === '"' || c === "'") quote = c;
-    else if (c === '(' || c === '[') depth += 1;
-    else if (c === ')' || c === ']') depth -= 1;
-    else if (c === separator && depth === 0) {
-      parts.push(text.slice(start, i).trim());
-      start = i + 1;
-    }
-  }
-  parts.push(text.slice(start).trim());
-  return parts.filter((part) => part !== '');
-}
-
-/** The statements of a block body: `{ head, block }`, where `block` is the text between the braces of a statement that has them and null for one that ends with a semicolon. */
-function statementsOf(text) {
-  const found = [];
-  let start = 0;
-  let quote = '';
-  let parens = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text[i];
-    if (quote) {
-      if (c === '\\') i += 1;
-      else if (c === quote) quote = '';
-    } else if (c === '"' || c === "'") quote = c;
-    else if (c === '(') parens += 1;
-    else if (c === ')') parens -= 1;
-    else if (c === ';' && parens === 0) {
-      found.push({ head: text.slice(start, i).trim(), block: null });
-      start = i + 1;
-    } else if (c === '{') {
-      let depth = 0;
-      let inner = '';
-      let j = i;
-      for (; j < text.length; j += 1) {
-        const d = text[j];
-        if (inner) {
-          if (d === '\\') j += 1;
-          else if (d === inner) inner = '';
-        } else if (d === '"' || d === "'") inner = d;
-        else if (d === '{') depth += 1;
-        else if (d === '}') {
-          depth -= 1;
-          if (depth === 0) break;
-        }
-      }
-      found.push({ head: text.slice(start, i).trim(), block: text.slice(i + 1, j) });
-      i = j;
-      start = j + 1;
-    }
-  }
-  if (text.slice(start).trim() !== '') found.push({ head: text.slice(start).trim(), block: null });
-  return found;
-}
-
-/**
- * Every style rule of a stylesheet, in source order, as `{ selectors, declarations, context }`: the rules inside any conditional at-rule (media, supports, layer, container)
- * and the rules and conditional blocks nested inside a rule are all returned, `context` lists the at-rules around a rule, and a declaration is `{ property, value, important }`
- * with the property and the value in lower case and `!important` taken off the value. Keyframes, font faces and the other at-rules without a style rule are left out.
- */
-function styleRules(css) {
-  const rules = [];
-  const walk = (body, rule, context) => {
-    for (const { head, block } of statementsOf(body)) {
-      if (block === null) {
-        if (rule === null || !head.includes(':')) continue;
-        const value = head.slice(head.indexOf(':') + 1).trim();
-        rule.declarations.push({
-          property: head.slice(0, head.indexOf(':')).trim().toLowerCase(),
-          value: value.replace(/\s*!\s*important\s*$/i, '').trim().toLowerCase(),
-          important: /!\s*important\s*$/i.test(value),
-        });
-      } else if (head.startsWith('@')) {
-        if (SKIPPED_AT_RULES.test(head)) continue;
-        const inner = rule === null ? null : { selectors: rule.selectors, declarations: [], context: [...context, head] };
-        if (inner !== null) rules.push(inner);
-        walk(block, inner, [...context, head]);
-      } else {
-        const own = {
-          selectors: splitTop(head, ',').flatMap((selector) => (rule === null ? [selector] : rule.selectors.map((parent) => (selector.includes('&') ? selector.replaceAll('&', parent) : `${parent} ${selector}`)))),
-          declarations: [],
-          context,
-        };
-        rules.push(own);
-        walk(block, own, context);
-      }
-    }
-  };
-  walk(css.replace(/\/\*[\s\S]*?\*\//g, ''), null, []);
-  return rules;
-}
 
 /** The values a command block may take for each property that decides whether a long line wraps; a rule at any width that sets another value breaks the wrapping. */
 const WRAP_VALUES = {
@@ -262,119 +116,6 @@ const WRAP_VALUES = {
   'word-break': ['normal', 'break-all', 'break-word'],
   all: [],
 };
-/** The properties that set the inline size of a box; `max-width` is not one of them, it can only make a box narrower. */
-const SIZE_PROPERTIES = ['width', 'min-width', 'inline-size', 'min-inline-size'];
-/**
- * The width of the reading column at the viewports a size is read at: the page width less two 20px gutters up to 820px (the narrowest phone is 320px), six of twelve columns from 821px, and
- * 680px from the 1400px wrap on. A size is a straight line of the viewport between these, so the ends of the stretches are read; 820px is not one, a size cannot jump between 820px and 821px.
- */
-const SIZE_SAMPLES = [
-  { column: 280, viewport: 320 },
-  { column: 390, viewport: 821 },
-  { column: 680, viewport: 1400 },
-  { column: 680, viewport: 3840 },
-];
-/** Sizes that never exceed the column, whatever the column is. */
-const SAFE_SIZES = new Set(['auto', 'initial', 'unset', 'inherit', 'revert', 'revert-layer', 'min-content', 'none']);
-/** Pixels in one unit; the font based units are an upper bound for the 16px root and the monospace face of the page. */
-const LENGTH_UNITS = { px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, em: 16, rem: 16, ch: 10, ex: 8, cap: 11, ic: 16, lh: 28, rlh: 28 };
-/**
- * The viewport units, and the container query units read the same way: no stylesheet of the site sets a query container, so a `cq` unit has no container and falls back to the small viewport unit of its axis
- * (cqw and cqi as vw, cqh and cqb as vh, cqmin and cqmax as vmin and vmax). A page that does declare a container is read the same way, on purpose: a `cq` unit is never read as a share of the column.
- */
-const VIEWPORT_WIDTH_UNITS = /^(?:(?:d|s|l)?v(?:w|i)|cq(?:w|i))$/;
-const VIEWPORT_OTHER_UNITS = /^(?:(?:d|s|l)?v(?:h|b|min|max)|cq(?:h|b|min|max))$/;
-
-/**
- * The size, in pixels, that a value of `width` and its kin takes when the column and the viewport are as in `sample`: a number with a unit, a percentage of the column, `calc`, `min`, `max` and
- * `clamp` of those. It throws for what it cannot work out (a custom property, an unknown unit, a keyword in an expression) and gives Infinity for a viewport height.
- */
-function sizeAt(text, { column, viewport }) {
-  const tokens = text.match(/[a-z-]+\(|[(),+*/]|-?\d*\.?\d+(?:e[+-]?\d+)?[a-z%]*|-?[a-z][a-z-]*|\S/g) ?? [];
-  let at = 0;
-  const unreadable = () => { throw new SyntaxError(`cannot work out the size ${text}`); };
-  const closed = () => { if (tokens[at] !== ')') unreadable(); at += 1; };
-  const args = () => {
-    const found = [sum()];
-    while (tokens[at] === ',') { at += 1; found.push(sum()); }
-    closed();
-    return found;
-  };
-  const factor = () => {
-    const token = tokens[at];
-    at += 1;
-    if (token === undefined) return unreadable();
-    if (token === '-') return -factor();
-    if (token === '+') return factor();
-    if (token === '(') { const inner = sum(); closed(); return inner; }
-    if (token.endsWith('(')) {
-      const name = token.slice(0, -1);
-      if (!['calc', 'min', 'max', 'clamp'].includes(name)) return unreadable();
-      const found = args();
-      if (name === 'calc') return found.length === 1 ? found[0] : unreadable();
-      if (name === 'min') return Math.min(...found);
-      if (name === 'max') return Math.max(...found);
-      return found.length === 3 ? Math.max(found[0], Math.min(found[1], found[2])) : unreadable();
-    }
-    const m = /^(-?\d*\.?\d+(?:e[+-]?\d+)?)([a-z%]*)$/.exec(token);
-    if (m === null) return unreadable();
-    const [, digits, unit] = m;
-    const n = Number(digits);
-    if (unit === '') return n;
-    if (unit === '%') return (n / 100) * column;
-    if (VIEWPORT_WIDTH_UNITS.test(unit)) return (n / 100) * viewport;
-    if (VIEWPORT_OTHER_UNITS.test(unit)) return n === 0 ? 0 : Math.sign(n) * Infinity;
-    return Object.hasOwn(LENGTH_UNITS, unit) ? n * LENGTH_UNITS[unit] : unreadable();
-  };
-  const product = () => {
-    let value = factor();
-    while (tokens[at] === '*' || tokens[at] === '/') {
-      const operator = tokens[at];
-      at += 1;
-      const next = factor();
-      value = operator === '*' ? value * next : value / next;
-    }
-    return value;
-  };
-  const sum = () => {
-    let value = product();
-    while (tokens[at] === '+' || tokens[at] === '-') {
-      const operator = tokens[at];
-      at += 1;
-      const next = product();
-      value = operator === '+' ? value + next : value - next;
-    }
-    return value;
-  };
-  const value = sum();
-  if (at !== tokens.length) unreadable();
-  return value;
-}
-
-/** Whether a value of `width`, `min-width`, `inline-size` or `min-inline-size` can make a box wider than the reading column at one of the viewports; a value the check cannot work out (`max-content`, `fit-content`, a custom property) is read as one that can. */
-function sizeCanExceed(value) {
-  if (SAFE_SIZES.has(value)) return false;
-  try {
-    return SIZE_SAMPLES.some((sample) => !(sizeAt(value, sample) <= sample.column));
-  } catch {
-    return true;
-  }
-}
-
-/** The pseudo-classes that depend on a state of the page: a rule for one of them still styles the element, so the state is dropped before the match. */
-const STATE_PSEUDO = /:(?:hover|focus|focus-visible|focus-within|active|visited|link|any-link|target|target-within)(?![\w-])/g;
-const PSEUDO_ELEMENT = /::|:(?:before|after|first-line|first-letter)(?![\w-])/;
-
-/** Whether a selector styles one of the elements; `unreadable` is the answer for a selector the engine cannot read, and the check passes true, so an unknown selector is read as a match and never skipped. */
-function reaches($, elements, selector, unreadable) {
-  if (PSEUDO_ELEMENT.test(selector)) return false;
-  const stateless = selector.replace(STATE_PSEUDO, ':not(.never-matched)');
-  try {
-    return elements.some((el) => $(el).is(stateless));
-  } catch {
-    return unreadable;
-  }
-}
 
 /**
  * What a list of style rules does to the command blocks (`.gs-call`) of a page: the problems found, as readable lines (an empty list means none). Every rule at every width,
@@ -507,7 +248,7 @@ it('get-started: both pages carry the language, one H1 and the suffixed title wi
       assert.doesNotMatch(text.toLocaleLowerCase('tr'), /evidence|kan[ıi]t/, `${address}: "${squash(text)}" does not hold the evidence word`);
     }
     // The lead is 70 to 160 characters (the description is built from it).
-    const lead = frontmatterOf(lang).lead;
+    const lead = frontmatterOf(CONTENT_FILE[lang]).lead;
     assert.ok(Array.from(lead).length >= 70 && Array.from(lead).length <= 160, `${address}: the lead is ${Array.from(lead).length} characters`);
     assert.ok(($('meta[name="description"]').attr('content') ?? '').length >= 70, `${address}: the description is printed`);
     assert.deepEqual($('h2').toArray().map((el) => squash($(el).text())), HEADINGS[lang], `${address}: the headings in order`);
@@ -622,7 +363,7 @@ it('get-started: both pages state that init and doctor take a few seconds, measu
     for (const phrase of MEASURED[lang]) assert.ok(measured[0].includes(phrase), `${label}: the measured paragraph holds "${phrase}"`);
     // The sentence starts the paragraph, and the scope of the measurement is in the same paragraph.
     assert.ok(measured[0].startsWith(MEASURED[lang][0]), `${label}: the paragraph starts with the sentence`);
-    assert.equal(measured[0], squash(frontmatterOf(lang).measured), `${label}: the paragraph is the content key`);
+    assert.equal(measured[0], squash(frontmatterOf(CONTENT_FILE[lang]).measured), `${label}: the paragraph is the content key`);
     // The measurement is not generalised: the English page says it is one measurement, the Turkish page says the same with its own words.
     assert.match(measured[0], lang === 'en' ? /one measurement/ : /tek bir ölçüm/, `${label}: the sentence says it is one measurement`);
   }
@@ -677,7 +418,7 @@ it('get-started: the Turkish page is Turkish prose with English only in command 
   assert.doesNotMatch(prose, /(?<![\p{L}'’])(the|and|with|then|your|from|where|take|is|are|was|were|this|that|it|in|of|to|a|an|on|for)(?![\p{L}])/iu, 'no English function word in the Turkish prose');
   assert.match(prose, /ölçüldü/, 'the Turkish measured sentence is in the prose');
   // Each prose key of the Turkish file reads as Turkish: a Turkish letter or a Turkish function word.
-  const tr = frontmatterOf('tr');
+  const tr = frontmatterOf(CONTENT_FILE['tr']);
   for (const key of TEXT_KEYS) {
     const value = key.split('.').reduce((v, k) => v[k], tr);
     assert.match(value, /[çğıöşüÇĞİÖŞÜ]|(?<![\p{L}])(ve|bir|için|sonra|ile|olan|yerine|içinde)(?![\p{L}])/u, `${key} reads as Turkish`);
@@ -720,18 +461,18 @@ it('get-started: the pages list each other as hreflang alternates with x-default
     assert.deepEqual(alternates(address), expected, `${address}: the translation index gives the same`);
   }
   // The stamp: the Turkish file names the English file and records its hash, so no stale notice shows.
-  const stamp = frontmatterOf('tr').translatedFrom;
+  const stamp = frontmatterOf(CONTENT_FILE['tr']).translatedFrom;
   assert.equal(stamp.page, CONTENT_FILE.en);
   assert.equal(stamp.hash, contentHash(read(CONTENT_FILE.en)), 'the hash is the one of the English file');
   assert.equal(isStale({ kind: 'site', translatedFrom: stamp }, { root }), false, 'the Turkish page is not stale');
   assert.equal(isStale({ kind: 'site', translatedFrom: { ...stamp, hash: contentHash(`${read(CONTENT_FILE.en)}x`) } }, { root }), true, 'a changed English file makes it stale');
-  assert.equal(frontmatterOf('en').translatedFrom, undefined, 'the English file carries no stamp');
-  assert.deepEqual(leaves(frontmatterOf('tr')).filter((key) => !key.startsWith('translatedFrom')).sort(), leaves(frontmatterOf('en')).sort(), 'both files hold the same key set');
+  assert.equal(frontmatterOf(CONTENT_FILE['en']).translatedFrom, undefined, 'the English file carries no stamp');
+  assert.deepEqual(leaves(frontmatterOf(CONTENT_FILE['tr'])).filter((key) => !key.startsWith('translatedFrom')).sort(), leaves(frontmatterOf(CONTENT_FILE['en'])).sort(), 'both files hold the same key set');
 });
 
 it('get-started: the Turkish page is not the English text with Turkish headings', () => {
-  const en = frontmatterOf('en');
-  const tr = frontmatterOf('tr');
+  const en = frontmatterOf(CONTENT_FILE['en']);
+  const tr = frontmatterOf(CONTENT_FILE['tr']);
   const get = (object, key) => key.split('.').reduce((v, k) => v[k], object);
   for (const key of TEXT_KEYS) assert.notEqual(get(tr, key), get(en, key), `${key} is written in Turkish, not copied`);
   // The prose outside blocks, span and headings shares no sentence with the English page.
@@ -757,7 +498,7 @@ it('get-started: the Turkish page is not the English text with Turkish headings'
 });
 
 it('get-started: readGetStartedContent rejects a missing, non-text or empty value of every key and names the key', () => {
-  const source = frontmatterOf('en');
+  const source = frontmatterOf(CONTENT_FILE['en']);
   assert.deepEqual([...TEXT_KEYS].sort(), leaves(source).sort(), 'the list names every key of the content file, so a new key must be added here');
   // A copy of the source with one path set (or removed when the value is undefined).
   const withValue = (path, value) => {
@@ -770,7 +511,7 @@ it('get-started: readGetStartedContent rejects a missing, non-text or empty valu
   };
   const named = (key) => (error) => error instanceof Error && error.message === `get-started content: missing ${key}`;
   assert.equal(readGetStartedContent(source), source, 'the real file passes and is returned as it is');
-  assert.deepEqual(readGetStartedContent(frontmatterOf('tr')), frontmatterOf('tr'), 'the Turkish file passes');
+  assert.deepEqual(readGetStartedContent(frontmatterOf(CONTENT_FILE['tr'])), frontmatterOf(CONTENT_FILE['tr']), 'the Turkish file passes');
   for (const key of TEXT_KEYS) {
     assert.throws(() => readGetStartedContent(withValue(key, undefined)), named(key), `${key}: a missing key is named`);
     for (const value of [3, null, true, ['text'], { text: 'x' }]) assert.throws(() => readGetStartedContent(withValue(key, value)), named(key), `${key}: ${JSON.stringify(value)} is not text`);
@@ -1088,7 +829,7 @@ it('get-started: the page files rendered from a fixture root print their own hea
     assert.equal($('h1').text(), H1[lang], `${address}: the heading comes from the content file of the language`);
     assert.deepEqual(alternatesOf($), alternatesOf(built), `${address}: the alternates follow the path`);
     assert.equal(alternatesOf($).find((link) => link.hreflang === lang)?.href, `${ORIGIN}${address}`, `${address}: the alternate of its own language is its own address`);
-    const lead = squash(frontmatterOf(lang).lead);
+    const lead = squash(frontmatterOf(CONTENT_FILE[lang]).lead);
     assert.ok(($('meta[name="description"]').attr('content') ?? '').startsWith(lead.slice(0, 60)), `${address}: the description starts with the lead of the content file`);
     assert.equal($('meta[name="description"]').attr('content'), built('meta[name="description"]').attr('content'), `${address}: the description is the one of the build`);
     assert.deepEqual(linesOf($, $('pre').last()), FIRST, `${address}: the blocks hold the README commands of the fixture facts`);

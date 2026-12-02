@@ -35,7 +35,7 @@
 }
 
 .gs-p {
-  max-width: 75ch;
+  max-width: 33em;
   margin: 0 0 14px;
   font-size: var(--step-body);
 }
@@ -65,7 +65,7 @@
 
 /* The measured-scope sentence: a 2px accent rule on its start edge, no box and no fill. The accent is the rule only, never the red of the blocked slab. */
 .gs-measured {
-  max-width: 75ch;
+  max-width: 33em;
   margin: 0;
   padding-inline-start: 16px;
   border-inline-start: 2px solid var(--accent);

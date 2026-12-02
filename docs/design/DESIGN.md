@@ -51,7 +51,7 @@ Type scale (px at 1440 wide; fluid between the mobile and desktop values):
 Headlines are sentence case, never all capitals. A headline may be two-tone (first line `--muted`, second `--ink`).
 
 ## Spacing
-12-column grid with visible 1px hairlines (`--grid`) at the column edges, max width 1400px, 20px side gutters. Breakpoints: 820px (stack columns), 1000px (tighter menu). Radii: none (square corners). Elevation: none (no shadows).
+12-column grid with visible 1px hairlines (`--grid`) at the column edges, max width 1400px, 20px side gutters. Breakpoints: 820px (stack columns), 1000px (tighter menu on the docs header; the site header stacks at 1000px and below and is one row from 1001px). Radii: none (square corners). Elevation: none (no shadows).
 
 ## Colour roles and contrast
 Measured on the sample page (WCAG 2.x contrast ratio).

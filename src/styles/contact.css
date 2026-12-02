@@ -38,12 +38,14 @@
   white-space: nowrap;
 }
 
-/* The target: at least 44 by 44px, text centred on the row. The address sits whole on a line of its own when it does not fit beside the label; it breaks inside itself only where the
-   column is narrower than the address alone. */
+/* The target: at least 44 by 44px, the text centred in it by the padding above and below one line (half of 44px less one line height, written as the build writes it, so the built sheet is the source). An inline block, not a flex box: a flex container drops the space after an inline
+   child (a `lang` span or an `em` in the text), so "Proof" and " sayfasında oku" would run together. The address sits whole on a line of its own when it does not fit beside the
+   label; it breaks inside itself only where the column is narrower than the address alone. */
 .ct-link {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  box-sizing: border-box;
   min-width: 44px;
   min-height: 44px;
+  padding-block: calc(22px - .5lh);
   overflow-wrap: anywhere;
 }

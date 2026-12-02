@@ -330,6 +330,30 @@ describe('home pages in Chromium', { timeout: 120000 }, () => {
     }
   });
 
+  it('the two home-call blocks wrap without sideways scroll at 821, 900, 1000 and 1100 pixels on both pages', async () => {
+    const expected = [
+      INSTALL_TEXT,
+      '/proofline task --grill Add rate limiting to the login endpoint\n/proofline run TASK-001',
+    ];
+    for (const lang of ['en', 'tr']) {
+      for (const width of [821, 900, 1000, 1100]) {
+        const m = await withPage({ lang, width, need: ['pre.home-call'] }, (page) => page.evaluate(() => ({
+          blocks: [...document.querySelectorAll('pre.home-call')].map((pre) => ({ text: pre.textContent, rendered: pre.innerText, scroll: pre.scrollWidth, client: pre.clientWidth })),
+          page: document.documentElement.scrollWidth,
+          window: window.innerWidth,
+        })));
+        assert.equal(m.blocks.length, 2, `${lang} ${width}: the page holds two home-call blocks`);
+        for (const [index, block] of m.blocks.entries()) {
+          assert.ok(block.scroll <= block.client, `${lang} ${width}: block ${index + 1} does not scroll sideways (scrollWidth ${block.scroll}, clientWidth ${block.client})`);
+          assert.equal(block.text, expected[index], `${lang} ${width}: the text of block ${index + 1} is unchanged`);
+          // innerText follows the rendered white-space: lines keep their breaks only while the block is pre-wrap (a collapsing value joins them with a space).
+          assert.equal(block.rendered, expected[index], `${lang} ${width}: the lines of block ${index + 1} keep their breaks as rendered`);
+        }
+        assert.ok(m.page <= m.window, `${lang} ${width}: the page does not scroll sideways (${m.page} in ${m.window})`);
+      }
+    }
+  });
+
   it('selected text stays readable in the page and in the drawing on both pages and in both themes', async () => {
     // Contrast ratio of two computed colours (WCAG relative luminance); both come from the browser as rgb() strings.
     const luminance = (colour) => {
