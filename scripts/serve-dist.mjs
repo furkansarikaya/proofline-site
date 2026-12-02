@@ -138,6 +138,9 @@ export async function startServer({ root = 'dist', port = 0, config = DEFAULT_CO
     return { target, inside, key };
   }
 
+  /** The address of a resolved path with its trailing slash, percent-encoded so a name with a line break or a non-ASCII character is still a valid header value. */
+  const slashed = (key) => (key === '/' ? '/' : `${key.split('/').map(encodeURIComponent).join('/')}/`);
+
   const server = createServer((req, res) => {
     const method = req.method ?? 'GET';
     const rawPath = (req.url ?? '/').split('?')[0].split('#')[0];
@@ -152,10 +155,13 @@ export async function startServer({ root = 'dist', port = 0, config = DEFAULT_CO
     const { target } = located;
     let file = target;
     if (existsSync(target) && statSync(target).isDirectory()) {
-      if (!path.endsWith('/')) return send(res, method, 308, TYPES['.txt'], Buffer.alloc(0), { Location: `/${rawPath.replace(/^\/+/, '')}/` }, rule);
+      if (!path.endsWith('/')) return send(res, method, 308, TYPES['.txt'], Buffer.alloc(0), { Location: slashed(located.key) }, rule);
       file = join(target, 'index.html');
     } else if (path.endsWith('/')) {
       return notFound(res, method, rule);
+    } else if (!existsSync(target) && extname(target) === '') {
+      // trailingSlash: true of vercel.json: the host answers an extensionless path without a slash with the redirect to its slash form before it looks for a file (a path with an extension keeps its 404).
+      return send(res, method, 308, TYPES['.txt'], Buffer.alloc(0), { Location: slashed(located.key) }, rule);
     }
     if (!existsSync(file) || !statSync(file).isFile()) return notFound(res, method, rule);
     send(res, method, 200, TYPES[extname(file)] ?? 'application/octet-stream', readFileSync(file), {}, rule);

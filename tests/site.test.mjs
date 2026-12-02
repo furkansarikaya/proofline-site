@@ -113,7 +113,8 @@ function makeTree(files) {
 
 /** Run a node script from the repository root. */
 function node(args) {
-  const r = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
+  // A child that hangs ends in a failed assertion after 30 s; a synchronous child is never interrupted by a test timeout, and the 5 minute limit of the CI job would cancel the whole step instead.
+  const r = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8', timeout: 30000 });
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 }
 
@@ -223,6 +224,8 @@ async function runBrokenPipeDriver() {
 
 /** The clock of the sweep test, a fixed value in the past: the directories it ages are older than three hours against the clock of the file process that sweeps them. */
 const SWEEP_NOW = 1_700_000_000_000;
+// The body of the `test` script of package.json: the spec output as before plus one line per test file with its wall time (tests/file-times.mjs). CI runs it as `npm test`; its timeout stays 5 minutes.
+const TEST_SCRIPT = 'node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./tests/file-times.mjs --test-reporter-destination=stdout';
 
 /** Run a real test file with no test selected, in a private TMPDIR holding old and new prefixed directories; returns what is left in it. */
 async function runFileSweep(file, now = Date.now()) {
@@ -234,9 +237,24 @@ async function runFileSweep(file, now = Date.now()) {
   }
   mkdirSync(join(privateDir, 'proofline-site-fresh'));
   const { NODE_TEST_CONTEXT, ...env } = process.env;
-  const child = spawn(process.execPath, ['--test', '--test-name-pattern=selects-no-test-at-all', join(root, file)], { env: { ...env, TMPDIR: privateDir }, stdio: 'ignore' });
-  const exit = await new Promise((resolve) => child.once('close', (code) => resolve(code)));
-  return { exit, left: readdirSync(privateDir).sort() };
+  // The run is ended after 50 s, under the 60 s timeout of the tests that call this, so a hung file ends in an exit code that fails an assertion.
+  const { code } = await runInOwnGroup(['--test', '--test-name-pattern=selects-no-test-at-all', join(root, file)], { env: { ...env, TMPDIR: privateDir } });
+  return { exit: code, left: readdirSync(privateDir).sort() };
+}
+
+/** The deadline of a swept file run; a passing run takes a few seconds and never waits it out. */
+const SWEEP_DEADLINE_MS = 50000;
+
+/** A `node --test` run in its own process group; when `deadline` aborts, the whole group is killed, so the test-file process the runner started ends with it (killing the runner alone leaves that process alive). */
+function runInOwnGroup(args, { env, deadline = AbortSignal.timeout(SWEEP_DEADLINE_MS) }) {
+  const child = spawn(process.execPath, args, { env, stdio: 'ignore', detached: true });
+  const closed = new Promise((resolve) => child.once('close', (code, endedBy) => resolve({ code, endedBy })));
+  const stop = () => {
+    try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); } // no group (the runner ended already, or no process groups on this system): end the runner by its pid
+  };
+  if (deadline.aborted) stop();
+  else deadline.addEventListener('abort', stop, { once: true });
+  return closed.finally(() => deadline.removeEventListener('abort', stop));
 }
 
 /** One raw HTTP request; the path is sent exactly as given (node:http does not normalise it). */
@@ -311,8 +329,9 @@ describe('built site', () => {
   let build = { status: -1, stderr: '', output: '' };
   before(() => {
     rmSync(dist, { recursive: true, force: true }); // a stale dist/ must never stand in for this build
-    const r = spawnSync('npm', ['run', 'build'], { cwd: root, encoding: 'utf8', env: closedEnv() });
-    build = { status: r.status, stderr: r.stderr ?? '', output: `${r.stdout ?? ''}${r.stderr ?? ''}` };
+    // The timeout ends a hung build with a status of null and an ETIMEDOUT error, which the output names, instead of a silent wait.
+    const r = spawnSync('npm', ['run', 'build'], { cwd: root, encoding: 'utf8', env: closedEnv(), timeout: 120000 });
+    build = { status: r.status, stderr: r.stderr ?? '', output: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error?.message ?? ''}` };
   }, { timeout: 120000 });
 
   it('build emits exactly index.html, tr/index.html and 404.html plus the get-started pages, the Claude Code and Codex pages, the contact pages and the synced pages of the lock', () => {
@@ -745,6 +764,33 @@ describe('temp directory hygiene', () => {
     assert.ok(Number.isInteger(reported) && reported !== process.pid);
   });
 
+  it('a node --test run past its deadline is ended together with its test-file process', { timeout: 30000 }, async () => {
+    const privateDir = makeTempDir('proofline-site-');
+    const listener = await listenForDriver();
+    const hang = join(privateDir, 'hang.test.mjs');
+    // the file process reports its pid on the socket and then stays alive on an interval, as a test file stalled in its setup does
+    writeFileSync(hang, `import { connect } from 'node:net';\nconst socket = connect(${listener.port}, '127.0.0.1');\nsocket.write(process.pid + '\\n');\nsetInterval(() => {}, 1000);\n`);
+    const { NODE_TEST_CONTEXT, ...env } = process.env;
+    const deadline = new AbortController();
+    const wait = AbortSignal.timeout(DRIVER_DEADLINE_MS);
+    let filePid = null;
+    try {
+      const run = runInOwnGroup(['--test', hang], { env: { ...env, TMPDIR: privateDir }, deadline: deadline.signal });
+      filePid = await beforeDeadline(listener.pid, wait);
+      deadline.abort();
+      const exit = await beforeDeadline(run, wait);
+      assert.equal(exit.endedBy, 'SIGKILL', 'the runner is ended by the deadline');
+      // the socket closes when the file process ends; a file process that outlived its runner keeps it open until the wait runs out
+      const ended = await beforeDeadline(listener.ended.then(() => true), wait).catch(() => false);
+      assert.equal(ended, true, `the test-file process ${filePid} ended with its runner`);
+    } finally {
+      if (filePid !== null && listener.isOpen()) {
+        try { process.kill(filePid, 'SIGKILL'); } catch { /* it ended between the check and the kill */ }
+      }
+      listener.close();
+    }
+  });
+
   it('sweepStale removes only old prefixed directories', () => {
     const dir = makeTempDir('proofline-site-');
     const now = 1_700_000_000_000;
@@ -972,7 +1018,7 @@ describe('workflow', () => {
     // so it neither swallows a failure (`|| true`) nor runs the wrong thing (`node --version`, another check's command).
     const scripts = JSON.parse(read('package.json') || '{}').scripts ?? {};
     const intended = {
-      'node --test': ['test', 'node --test'],
+      'node --test': ['test', TEST_SCRIPT],
       'determinism compare': ['check:determinism', 'node scripts/check-dist.mjs determinism'],
       'link check': ['check:links', 'node scripts/check-dist.mjs links dist'],
       axe: ['test:axe', 'node --test tests/axe.mjs'],
@@ -984,6 +1030,32 @@ describe('workflow', () => {
       assert.equal(called, script, `${name} runs the npm script ${script}, got "${run}"`);
       assert.equal(scripts[called], body, `package.json script ${called} is exactly "${body}"`);
     }
+  });
+
+  it('the test step prints one line per test file with its wall time as each file ends', () => {
+    // Three real test files run with the reporter arguments of `npm test`: a slow one (a before hook that waits), a fast one and a failing one, two at a time.
+    const dir = makeTree({
+      'a-slow.test.mjs': "import { before, it } from 'node:test';\nbefore(() => new Promise((resolve) => setTimeout(resolve, 1500)));\nit('slow file test', () => {});\n",
+      'b-fast.test.mjs': "import { it } from 'node:test';\nit('fast file test', () => {});\n",
+      'c-fails.test.mjs': "import { it } from 'node:test';\nimport assert from 'node:assert/strict';\nit('failing file test', () => { assert.equal(1, 2); });\n",
+    });
+    const words = String(JSON.parse(read('package.json')).scripts?.test ?? '').split(' ');
+    assert.equal(words[0], 'node', 'the test script runs node');
+    const reporter = pathToFileURL(join(root, 'tests', 'file-times.mjs')).href;
+    const args = words.slice(1).map((word) => (word === '--test-reporter=./tests/file-times.mjs' ? `--test-reporter=${reporter}` : word));
+    const { NODE_TEST_CONTEXT, ...env } = process.env;
+    const r = spawnSync(process.execPath, [...args, '--test-concurrency=2', 'a-slow.test.mjs', 'b-fast.test.mjs', 'c-fails.test.mjs'], { cwd: dir, env, encoding: 'utf8', timeout: 30000 });
+    const lines = (r.stdout ?? '').split('\n').filter((line) => line.startsWith('file time: '));
+    assert.equal(lines.length, 3, `one file time line per test file, got: ${JSON.stringify(lines)} (stderr: ${(r.stderr ?? '').slice(-200)})`);
+    const parsed = lines.map((line) => /^file time: (\S+) (\d+) ms( \(failed\))?$/.exec(line));
+    assert.ok(parsed.every((m) => m !== null), `each line is "file time: <path> <ms> ms" with " (failed)" only on a failing file: ${JSON.stringify(lines)}`);
+    const byFile = Object.fromEntries(parsed.map((m) => [m[1], { ms: Number(m[2]), failed: m[3] !== undefined, at: lines.indexOf(m[0]) }]));
+    assert.deepEqual(Object.keys(byFile).sort(), ['a-slow.test.mjs', 'b-fast.test.mjs', 'c-fails.test.mjs'], 'the lines name the files by their path');
+    assert.ok(byFile['a-slow.test.mjs'].ms >= 1500, `the time of the slow file counts its hook: ${byFile['a-slow.test.mjs'].ms} ms`);
+    assert.equal(byFile['c-fails.test.mjs'].failed, true, 'the failing file is marked');
+    assert.equal(byFile['a-slow.test.mjs'].failed || byFile['b-fast.test.mjs'].failed, false, 'a passing file is not marked');
+    assert.ok(byFile['b-fast.test.mjs'].at < byFile['a-slow.test.mjs'].at, 'the fast file is printed before the slow one: the line comes as the file ends, not in file order');
+    assert.match(r.stdout, /✔ /, 'the spec output is still printed');
   });
 
   it('performance slot prints the skip line and no Lighthouse package exists', () => {

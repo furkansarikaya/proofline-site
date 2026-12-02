@@ -1,6 +1,6 @@
 // Node tests for the trust pages in English and Turkish (GH-46: /trust/ and /tr/guven/).
-// The `before` hook fetches the pinned documents, builds the real site once into a folder of its own under .cache (never dist/), and builds two copies of the site from fixture roots:
-// one whose proof page lacks the case sentence (the build must fail naming the page and the pattern) and one whose proof page has another version, another figures date and a changed
+// The `before` hook fetches the pinned documents, builds the real site once into a folder of its own under .cache (never dist/), and builds three copies of the site from fixture roots:
+// two whose proof page lacks the case sentence, one trust page each (the build must fail naming that page and the pattern), and one whose proof page has another version, another figures date and a changed
 // case sentence (the pages must show what the proof page says). The facts function is also called directly on fixture roots, so every missing fact is proven in turn. Every test only
 // reads what the hooks produced, so the per-test budgets measure assertions only. Pin-derived text is compared with what the cached documents hold: the case sentence is cut from the
 // cached proof page here by its first and last words, never read from the code under test, and the R-6 sentences are read from docs/design/DESIGN-marketing.md.
@@ -104,10 +104,12 @@ function fixtureRoot({ proof = read(FIXTURE_FILES.proof), readmeWithout = null }
   return dir;
 }
 
-/** A fixture root that is also a copy of the site, so `astro build` can run in it. */
-function buildableRoot(options) {
+/** A fixture root that is also a copy of the site, so `astro build` can run in it. `drop` lists repository-relative files removed from the copy; `english` is the text that replaces the copied English trust content file. */
+function buildableRoot({ drop = [], english = null, ...options } = {}) {
   const dir = fixtureRoot(options);
   for (const name of ['src', 'public', 'scripts']) cpSync(join(root, name), join(dir, name), { recursive: true });
+  for (const rel of drop) rmSync(join(dir, rel));
+  if (english !== null) writeFileSync(join(dir, CONTENT_FILE.en), english);
   for (const name of ['astro.config.mjs', 'package.json']) cpSync(join(root, name), join(dir, name));
   symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'), 'dir');
   return dir;
@@ -159,13 +161,20 @@ before(async () => {
   built.output = r.output;
   if (built.status === 0) Object.assign(pages, pagesOf(built.outDir));
 
-  // Two builds of the whole site from fixture roots: one whose proof page lacks the case sentence, one with another version, another figures date and a changed sentence.
+  // Builds of the site from fixture roots: two whose proof page lacks the case sentence (one trust page each), one with another version, another figures date and a changed sentence.
   const fixtureProof = read(FIXTURE_FILES.proof);
   assert.ok(caseSentenceOf(fixtureProof).length > 0, 'the fixture proof page holds the case sentence');
   const lacking = fixtureProof.replace(CASE_START, 'The result is stated otherwise');
   const changed = fixtureProof.replace(caseSentenceOf(fixtureProof), CHANGED_CASE);
-  for (const [name, proof] of [['noCase', lacking], ['changed', changed]]) {
-    const dir = buildableRoot({ proof });
+  // Each failing build holds one trust page only, so the message that names the other page cannot come from it. The changed build also changes the English content file after the Turkish
+  // page was stamped (src/lib/trust.ts reads the frontmatter only, so no page changes; the hash does), so the build prints the stale warning and still exits 0.
+  const builds = [
+    ['noCaseEn', { proof: lacking, drop: ['src/pages/tr/guven/index.astro'] }],
+    ['noCaseTr', { proof: lacking, drop: ['src/pages/trust/index.astro'] }],
+    ['changed', { proof: changed, english: `${read(CONTENT_FILE.en)}\nA changed line.\n` }],
+  ];
+  for (const [name, options] of builds) {
+    const dir = buildableRoot(options);
     fixtureBuilds[name] = { dir, outDir: join(dir, 'dist'), ...astroBuild(dir, join(dir, 'dist')) };
   }
 }, { timeout: 400000 });
@@ -311,10 +320,6 @@ it('trust: the quoted case comes before the first evidence word and a missing or
       return true;
     });
   }
-  const noCase = fixtureBuilds.noCase;
-  assert.notEqual(noCase.status, 0, 'the build of a proof page without the sentence fails');
-  assert.match(noCase.output, /(\/trust\/|\/tr\/guven\/): case sentence not found in docs\/proof\.md: /, 'the build output names the page');
-  assert.ok(noCase.output.includes(CASE_START), 'the build output holds the pattern');
 
   // A changed sentence shows the changed text, in both languages.
   const changedDir = fixtureRoot({ proof: read(FIXTURE_FILES.proof).replace(caseSentenceOf(read(FIXTURE_FILES.proof)), CHANGED_CASE) });
@@ -322,6 +327,27 @@ it('trust: the quoted case comes before the first evidence word and a missing or
   for (const [lang] of PAGES) assert.equal(squash(fixturePage('changed', lang)('blockquote').text()), CHANGED_CASE, `${lang}: the page shows the changed sentence`);
   // The unchanged fixture gives its own sentence.
   assert.equal(trustFacts('/trust/', fixtureRoot()).case_sentence, caseSentenceOf(read(FIXTURE_FILES.proof)), 'the fixture sentence is read by the pattern');
+});
+
+it('trust pages: each page names its own address when the case sentence is missing', () => {
+  // A site copy that holds one trust page only, over a proof page without the case sentence: the build fails naming that page's address and never the other page's.
+  for (const [name, own, other] of [['noCaseEn', '/trust/', '/tr/guven/'], ['noCaseTr', '/tr/guven/', '/trust/']]) {
+    const build = fixtureBuilds[name];
+    assert.notEqual(build.status, 0, `${own}: the build of a proof page without the sentence fails`);
+    assert.ok(build.output.includes(`${own}: case sentence not found in docs/proof.md: `), `${own}: the build output names the page itself: ${build.output.slice(-400)}`);
+    assert.ok(!build.output.includes(`${other}: case sentence not found`), `${own}: the build output does not name ${other}`);
+    assert.ok(build.output.includes(CASE_START), `${own}: the build output holds the pattern`);
+  }
+});
+
+it('trust pages: a changed English source warns that the Turkish page is stale', () => {
+  const warningsOf = (output) => output.split('\n').filter((line) => line.includes('[proofline] warning:') && line.includes('/tr/guven/')).map((line) => line.trim());
+  const changed = fixtureBuilds.changed;
+  assert.equal(changed.status, 0, `a stale stamp does not fail the build: ${changed.output.slice(-400)}`);
+  assert.deepEqual(warningsOf(changed.output), ['[proofline] warning: /tr/guven/: the English source changed since this translation'], 'the build warns once, naming the Turkish page');
+  // control: the real build, whose stamp matches the English file, prints no such line
+  assert.equal(built.status, 0, `the private build exits 0: ${built.output.slice(-400)}`);
+  assert.deepEqual(warningsOf(built.output), [], 'the real build prints no stale warning');
 });
 
 it('trust: the version and figures date come from the pin facts and every missing fact fails naming the page', () => {

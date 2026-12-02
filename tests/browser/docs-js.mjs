@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { chromium, errors as playwrightErrors } from 'playwright';
 import { startServer } from '../../scripts/serve-dist.mjs';
 import { ENV_KEYS } from '../../src/lib/indexing.ts';
 import { blobId, buildLock, listing, serializeLock, treeText } from '../../scripts/lib/lock.mjs';
@@ -21,6 +21,8 @@ const HEIGHT = 900;
 const WORKFLOW = '/docs/concepts/workflow/';
 const DAILY_TR = '/tr/docs/guides/gunluk-kullanim/';
 const BARE = '/docs/limits/';
+// the longest a test waits for the outline to mark a heading: the mark follows a scroll within a few frames, so a wait that runs out is a failed check, not a slow page
+const OUTLINE_WAIT_MS = 5000;
 
 let site;
 let browser;
@@ -83,13 +85,15 @@ after(async () => {
 
 /**
  * Opens a page of the built fixture site in a fresh context and runs `fn(page, context, errors)`; the context is always closed. `init` is a function run in the page before
- * any script of it; `clock` installs the fake clock; `permissions` are granted to the origin of the site; `errors` collects every page error and console error.
+ * any script of it; `clock` installs the fake clock; `permissions` are granted to the origin of the site; `script`, when set, is served in place of /assets/docs.js (a mutant of it);
+ * `errors` collects every page error and console error.
  */
-async function withPage({ path = WORKFLOW, width = 1440, scheme = 'light', init = null, initArg = null, clock = false, permissions = [] }, fn) {
+async function withPage({ path = WORKFLOW, width = 1440, scheme = 'light', init = null, initArg = null, clock = false, permissions = [], script = null }, fn) {
   assert.equal(buildStatus, 0, `the fixture build exits 0: ${buildOutput.slice(-500)}`);
   const context = await browser.newContext({ viewport: { width, height: HEIGHT }, colorScheme: scheme, reducedMotion: 'reduce' });
   try {
     if (permissions.length > 0) await context.grantPermissions(permissions, { origin: site.url });
+    if (script !== null) await context.route('**/assets/docs.js', (route) => route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: script }));
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
@@ -115,6 +119,29 @@ const said = (page, text = null) => page.evaluate((want) => new Promise((resolve
   new MutationObserver((_records, observer) => { if (ready()) { observer.disconnect(); resolve(true); } }).observe(live, { childList: true, characterData: true, subtree: true });
   return undefined;
 }), text);
+
+/** The four outline headings the outline tests scroll to: two second level headings, a third level and a fourth level one. */
+const OUTLINE_IDS = ['classes', 'commands', 'deep-command', 'real-output'];
+
+/**
+ * Scrolls to each outline heading and waits at most OUTLINE_WAIT_MS for exactly its link to carry aria-current; returns `[id, marked links]` pairs. A wait that runs out is turned
+ * into an assertion that names aria-current, the heading and the links that are marked, so a stale mark fails at once and says what it saw.
+ */
+async function walkOutline(page) {
+  const marked = () => page.evaluate(() => [...document.querySelectorAll('nav#toc a[aria-current]')].map((a) => [a.getAttribute('href'), a.getAttribute('aria-current')]));
+  const out = [];
+  for (const id of OUTLINE_IDS) {
+    await page.evaluate((target) => window.scrollTo(0, document.getElementById(target).getBoundingClientRect().top + scrollY - 100), id);
+    try {
+      await page.waitForFunction((target) => { const links = document.querySelectorAll('nav#toc a[aria-current]'); return links.length === 1 && links[0].getAttribute('href') === `#${target}`; }, id, { timeout: OUTLINE_WAIT_MS });
+    } catch (error) {
+      if (!(error instanceof playwrightErrors.TimeoutError)) throw error;
+      assert.fail(`outline: after scrolling to #${id}, exactly the link #${id} carries aria-current="true"; aria-current is on ${JSON.stringify(await marked())}`);
+    }
+    out.push([id, await marked()]);
+  }
+  return out;
+}
 
 const THEME_BUTTON = '#b-theme';
 const NAMES = {
@@ -312,19 +339,32 @@ describe('docs.js in Chromium', { timeout: 300000 }, () => {
   });
 
   it('docs.js: the outline marks the current heading', async () => {
-    const m = await withPage({}, async (page) => {
-      const marked = () => page.evaluate(() => [...document.querySelectorAll('nav#toc a[aria-current]')].map((a) => [a.getAttribute('href'), a.getAttribute('aria-current')]));
-      const out = [];
-      // two second level headings, a third level and a fourth level one, each brought into the top quarter of the window (100 px from the top; the last ones sit near the end of the page)
-      for (const id of ['classes', 'commands', 'deep-command', 'real-output']) {
-        await page.evaluate((target) => window.scrollTo(0, document.getElementById(target).getBoundingClientRect().top + scrollY - 100), id);
-        await page.waitForFunction((target) => { const links = document.querySelectorAll('nav#toc a[aria-current]'); return links.length === 1 && links[0].getAttribute('href') === `#${target}`; }, id);
-        out.push([id, await marked()]);
-      }
-      return { out, tags: await page.evaluate(() => [...document.querySelectorAll('nav#toc li')].map((li) => [li.className, li.textContent.trim()])) };
-    });
+    const m = await withPage({}, async (page) => ({
+      // each heading is brought into the top quarter of the window (100 px from the top; the last ones sit near the end of the page)
+      out: await walkOutline(page),
+      tags: await page.evaluate(() => [...document.querySelectorAll('nav#toc li')].map((li) => [li.className, li.textContent.trim()])),
+    }));
     for (const [id, marked] of m.out) assert.deepEqual(marked, [[`#${id}`, 'true']], `${id}: exactly its own link carries aria-current="true"`);
     assert.ok(m.tags.some(([cls]) => cls === 'l3') && m.tags.some(([cls]) => cls === 'l2'), 'the outline holds second and third level entries');
+  });
+
+  it('docs.js: the outline check fails fast, naming aria-current and the heading, when the old mark stays', { timeout: 10000 }, async () => {
+    // the 10 s bound of "fails fast" is the timeout option of this test: a check that waits out its 5 s wait twice or hangs ends the test, and no clock is read here
+    // the mutant of GH-44 REVIEW_TESTS-1: docs.js no longer removes the mark of the link that was current before
+    const line = "hs.forEach(function (x) { x.link.removeAttribute('aria-current'); });";
+    const original = readFileSync(join(root, 'public', 'assets', 'docs.js'), 'utf8');
+    assert.equal(original.split(line).length - 1, 1, 'docs.js holds the removeAttribute line exactly once (a reworded docs.js must update this mutant)');
+    const mutant = original.replace(line, '');
+    let failure = null;
+    try {
+      await withPage({ script: mutant }, (page) => walkOutline(page));
+    } catch (error) {
+      failure = error;
+    }
+    assert.notEqual(failure, null, 'the outline check fails on the mutant docs.js');
+    assert.equal(failure.name, 'AssertionError', `the failure is an assertion, not a timeout: ${failure.message.slice(0, 200)}`);
+    assert.match(failure.message, /aria-current/, 'the message names aria-current');
+    assert.ok(OUTLINE_IDS.some((id) => failure.message.includes(`#${id}`)), `the message names the expected heading: ${failure.message.slice(0, 200)}`);
   });
 
   it('docs.js: the outline marks only the heading inside the top quarter after a heading left it', async () => {
