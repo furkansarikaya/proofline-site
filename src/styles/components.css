@@ -12,7 +12,8 @@
   white-space: nowrap;
 }
 
-/* ---- header: one row from 821px; brand, menu, tools ---- */
+/* ---- header: brand, menu, tools. The site header (a bar without the docs search slot) is one row from 1001px and stacks at 1000px and below, because six menu entries do not fit one
+   row next to the brand and the three controls any narrower; the docs header keeps its own widths (docs.css). ---- */
 .bar {
   display: flex;
   align-items: center;
@@ -52,6 +53,40 @@
   min-width: 44px;
   min-height: 44px;
   text-decoration: none;
+}
+
+/* The site header: a label stays on one line (a link never shrinks until its text wraps), and the menu gap is 22px (26px leaves 1px of room for the Turkish labels at 1001px). */
+.bar:not(:has([data-search-slot])) nav a {
+  white-space: nowrap;
+}
+
+.bar:not(:has([data-search-slot])) nav ul {
+  gap: 22px;
+}
+
+/* The site header stacked, the layout of 820px and below applied from 1000px: brand and tools on row 1, the menu on row 2. After the gap rule above, so the stacked gap wins. */
+@media (max-width: 1000px) {
+  .bar:not(:has([data-search-slot])) {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 12px 0;
+  }
+
+  .bar:not(:has([data-search-slot])) nav {
+    order: 3;
+    width: 100%;
+    margin-left: 0;
+    font-size: 14.5px;
+  }
+
+  .bar:not(:has([data-search-slot])) nav ul {
+    flex-wrap: wrap;
+    gap: 6px 18px;
+  }
+
+  .bar:not(:has([data-search-slot])) .tools {
+    margin-left: auto;
+  }
 }
 
 .bar nav a:hover {
