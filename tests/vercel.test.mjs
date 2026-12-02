@@ -209,7 +209,10 @@ describe('local server header parity', () => {
     // The query string does not hide the path from the rules.
     await withServer({ root: dir }, async (url) => {
       assert.equal((await get(url, '/docs/proof.md?x=1')).headers['content-type'], MARKDOWN_TYPE);
-      assert.equal((await get(url, '/llmsXtxt')).headers['content-type'], 'text/html; charset=utf-8', 'the dot of /llms.txt is literal');
+      // a missing extensionless path is the redirect to its slash form; the llms rule does not decide its type
+      const lookalike = await get(url, '/llmsXtxt');
+      assert.equal(lookalike.status, 308, '/llmsXtxt is a missing path, not the llms file');
+      assert.equal(lookalike.headers.location, '/llmsXtxt/', '/llmsXtxt leads to its slash form');
     });
   });
 
@@ -386,6 +389,47 @@ describe('local server dot segments and request targets', () => {
     });
   });
 
+  it('serve-dist: a missing path without a slash or extension redirects to its slash form', async () => {
+    // trailingSlash: true makes the host redirect an extensionless path to its slash form (308) before it looks for a file; a path with an extension keeps its 404.
+    const dir = makeTree();
+    await withServer({ root: dir }, async (url) => {
+      for (const method of ['GET', 'HEAD']) {
+        const redirect = await get(url, '/docs/missing', method);
+        assert.equal(redirect.status, 308, `${method} /docs/missing answers 308`);
+        assert.equal(redirect.headers.location, '/docs/missing/', `${method} /docs/missing leads to its slash form`);
+        for (const [name, value] of Object.entries(SECURITY)) assert.equal(redirect.headers[name], value, `${method} /docs/missing carries ${name}`);
+        const extension = await get(url, '/docs/missing.md', method);
+        assert.equal(extension.status, 404, `${method} /docs/missing.md keeps its 404`);
+        for (const [name, value] of Object.entries(SECURITY)) assert.equal(extension.headers[name], value, `${method} /docs/missing.md carries ${name}`);
+        const directory = await get(url, '/docs', method);
+        assert.equal(directory.status, 308, `${method} /docs still answers 308`);
+        assert.equal(directory.headers.location, '/docs/', `${method} /docs leads to /docs/`);
+        // the slash form of the missing path is a plain 404 (no second redirect)
+        assert.equal((await get(url, '/docs/missing/', method)).status, 404, `${method} /docs/missing/ answers 404`);
+      }
+    });
+  });
+
+  it('serve-dist: a dotted directory path redirects to the resolved slash form', async () => {
+    const dir = makeTree();
+    await withServer({ root: dir }, async (url) => {
+      for (const method of ['GET', 'HEAD']) {
+        for (const target of ['/docs/.', '/docs/x/..']) {
+          const res = await rawGet(url, target, method);
+          assert.equal(res.status, 308, `${method} ${target} answers 308`);
+          assert.equal(res.headers.location, '/docs/', `${method} ${target} leads to the resolved /docs/, without the dot segment`);
+          for (const [name, value] of Object.entries(SECURITY)) assert.equal(res.headers[name], value, `${method} ${target} carries ${name}`);
+        }
+        // a path that leaves the root still answers 404 with the four headers
+        for (const target of ['/..', '/docs/../../llms.txt', '/../missing']) {
+          const res = await rawGet(url, target, method);
+          assert.equal(res.status, 404, `${method} ${target} answers 404`);
+          for (const [name, value] of Object.entries(SECURITY)) assert.equal(res.headers[name], value, `${method} ${target} carries ${name}`);
+        }
+      }
+    });
+  });
+
   it('a request target that does not start with a slash is matched as the root path', async () => {
     const dir = makeTree();
     await withServer({ root: dir }, async (url) => {
@@ -407,8 +451,9 @@ describe('local server paths with a line break', () => {
       // LF, CR, U+2028 and U+2029 are the characters a dot does not match without the dotAll flag.
       for (const path of ['/%0A', '/%0D', '/a%0Ab', '/%E2%80%A8', '/%E2%80%A9']) {
         for (const method of ['GET', 'HEAD']) {
+          // the path has no extension and names nothing, so the host answers 308 to its slash form; the rule still applies to the decoded path
           const res = await get(url, path, method);
-          assert.equal(res.status, 404, `${method} ${path} answers 404`);
+          assert.equal(res.status, 308, `${method} ${path} answers 308`);
           for (const [name, value] of Object.entries(SECURITY)) assert.equal(res.headers[name], value, `${method} ${path} carries ${name}`);
         }
       }
@@ -506,7 +551,7 @@ describe('local server source matching', () => {
       assert.equal((await get(url, '/llms.txt')).headers['content-type'], LLMS_TYPE);
       assert.equal((await get(url, '/llms.txt.extra')).headers['content-type'], 'application/octet-stream', '/llms.txt.extra only starts with /llms.txt');
       assert.equal((await get(url, '/docs/proof.mdx')).headers['content-type'], 'application/octet-stream', '/docs/proof.mdx only starts like a .md path');
-      assert.equal((await get(url, '/docs/proofXmd')).headers['content-type'], 'text/html; charset=utf-8', 'the dot of the .md rule is literal (a 404 page)');
+      assert.equal((await get(url, '/docs/proofXmd')).headers['content-type'], LLMS_TYPE, 'the dot of the .md rule is literal (the redirect of a missing path, not Markdown)');
     });
     // With distinct rule types a rule that wrongly applies shows in the type of the answer.
     await withServer({ root: dir, config: fixture('x-test-a.json') }, async (url) => {
@@ -514,6 +559,7 @@ describe('local server source matching', () => {
       assert.equal((await get(url, '/x/llms.txt')).headers['content-type'], 'text/plain; charset=utf-8', 'the llms rule does not apply to /x/llms.txt, which only contains /llms.txt');
       assert.equal((await get(url, '/llms.txt.extra')).headers['content-type'], 'application/octet-stream', 'the llms rule does not apply to /llms.txt.extra');
       assert.equal((await get(url, '/docs/proof.mdx')).headers['content-type'], 'application/octet-stream', 'the markdown rule does not apply to .mdx');
+      assert.notEqual((await get(url, '/llmsXtxt')).headers['content-type'], 'text/x-fixture-a-llms; charset=utf-8', 'the dot of /llms.txt is literal: the llms rule does not apply to /llmsXtxt');
     });
   });
 

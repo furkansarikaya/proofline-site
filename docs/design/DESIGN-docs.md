@@ -125,6 +125,22 @@ All targets are at least 44 by 44, except the plain text links of the site menu 
 ## Scripts (CI, ADR 0008)
 A docs page loads `docs.js` and the search script and nothing else. `docs.js`: same origin, no inline script, no `async` or `defer`, at most **4096 bytes** uncompressed, in `<head>` so the theme is set before first paint. It does: remember the theme and keep the theme button's name current; copy buttons (class based, one handler for every block); the menu buttons (`aria-expanded`); the outline's current heading (IntersectionObserver); the `/` and Control or Command with K shortcut. The sample's file is 2806 bytes. CI checks the size and that no other script is on a docs page.
 
+## Docs components
+One row for each file of `src/components/docs/` and `src/layouts/docs/`, and one for the script. The states are the ones the file's own header comment and the tables above state (see States, Provenance and Search); nothing here is a new design. `tests/design.test.mjs` fails for a file of those folders without a row.
+
+| Component | Path | Handled states |
+|---|---|---|
+| DocsLayout | `src/layouts/docs/DocsLayout.astro` | Fills the head, top and shell slots of the shared layout. Reads in the order skip link, header, tree, outline, text without a script. A page with no heading of level 2 to 4 gets neither the outline nor its menu button. Loads `docs.js` and the Pagefind module script and no other script. |
+| DocsTree | `src/components/docs/DocsTree.astro` | Every page a plain link, no `details`, so the tree reads without a script. The docs home and the skill catalogue are links when their page is built and plain text when it is not. English-only pages are marked `EN` in the Turkish tree. |
+| DocsOutline | `src/components/docs/DocsOutline.astro` | A named `nav` of the headings of level 2 to 4, third and fourth level indented; left out by the layout when the page has none. `docs.js` marks the heading in view with `aria-current`; without the script the links still work. |
+| DocsProvenance | `src/components/docs/DocsProvenance.astro` | The row right after the H1: taken from the pin tag, or the 7 characters of the commit when the pin has no tag; never a blob id or the whole commit. |
+| DocsPageFoot | `src/components/docs/DocsPageFoot.astro` | Edit source and Markdown version as text links, then the page before and the page after as two bordered links. The first page has no previous link and the last page has no next link. |
+| DocsSearch | `src/components/docs/DocsSearch.astro` | Three parts: the trigger of the header slot, the icon-only trigger of the phone button row and the panel. The panel is a native modal dialog that opens and closes with the invoker commands, closes on Esc and on a click on the backdrop, and puts the focus in the field. Hidden without a script. |
+| SharedRules | `src/components/docs/SharedRules.astro` | The shared rules block of a skill page is a native `details`, closed by default and opened with Enter or Space with no script; the source heading keeps its id inside the summary, with the note that the same text is in every skill. |
+| SkillCatalogue | `src/components/docs/SkillCatalogue.astro` | One definition list with a row for each skill: the name as a link in the monospace face and the first sentence of its description. A lock with no skill prints no list. |
+| SkillHead | `src/components/docs/SkillHead.astro` | The first sentence of the description, the rule line (left out when the source has none) and the row of Role and Version between two hairlines; the Role pair is left out when the source has no Role line and the whole row when it has neither pair. Plain text, never html. |
+| docs.js | `public/assets/docs.js` | Runs without the script as the page reads in States. Theme: saved theme wins, else the system setting, a refused storage is ignored. Copy buttons: Copied announcement and check mark for 1.8 seconds, a refused clipboard selects the code. Menu buttons keep `aria-expanded`. The outline marks one current heading. The keys `/` and Control or Command with K press the search button when the header has one. At most 4096 bytes. |
+
 ## New items (for the knowledge step)
 | Item | Value | Reason | Existing item considered |
 |---|---|---|---|

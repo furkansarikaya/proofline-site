@@ -10,7 +10,7 @@
     "sync": "node scripts/sync.mjs fetch",
     "sync:lock": "node scripts/sync.mjs lock",
     "translation:stamp": "node scripts/translation-stamp.mjs",
-    "test": "node --test",
+    "test": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./tests/file-times.mjs --test-reporter-destination=stdout",
     "check:determinism": "node scripts/check-dist.mjs determinism",
     "check:links": "node scripts/check-dist.mjs links dist",
     "check:guards": "node scripts/check-dist.mjs guards dist",

@@ -503,11 +503,12 @@ describe('built site', () => {
     const env = { ...process.env };
     for (const key of ENV_KEYS) delete env[key];
     // The home pages read the pin facts of the pinned documents while they are built (TASK-019), so the fetch comes first, as in `npm run build`.
-    const fetched = spawnSync(process.execPath, [join(root, 'scripts', 'sync.mjs'), 'fetch'], { cwd: root, encoding: 'utf8', env });
+    // Both children end after 120 s at most (a synchronous child is never interrupted by the hook timeout); the error of a timeout is part of the output, so it names ETIMEDOUT.
+    const fetched = spawnSync(process.execPath, [join(root, 'scripts', 'sync.mjs'), 'fetch'], { cwd: root, encoding: 'utf8', env, timeout: 120000 });
     const r = fetched.status === 0
-      ? spawnSync(process.execPath, [join(root, 'node_modules', 'astro', 'bin', 'astro.mjs'), 'build', '--outDir', outDir], { cwd: root, encoding: 'utf8', env })
+      ? spawnSync(process.execPath, [join(root, 'node_modules', 'astro', 'bin', 'astro.mjs'), 'build', '--outDir', outDir], { cwd: root, encoding: 'utf8', env, timeout: 120000 })
       : fetched;
-    build = { status: r.status, stderr: `${fetched.stdout ?? ''}${fetched.stderr ?? ''}${r.stdout ?? ''}${r.stderr ?? ''}` };
+    build = { status: r.status, stderr: `${fetched.stdout ?? ''}${fetched.stderr ?? ''}${r.stdout ?? ''}${r.stderr ?? ''}${r.error?.message ?? ''}` };
   }, { timeout: 120000 });
 
   const pages = () => walk(outDir).filter((f) => f.endsWith('.html'));
@@ -760,6 +761,42 @@ describe('built site', () => {
       const $ = load(readFileSync(join(outDir, rel), 'utf8'));
       assert.equal($('style').length, 0, `${rel} has no style element`);
       assert.equal($('[style]').length, 0, `${rel} has no style attribute`);
+    }
+  });
+});
+
+describe('docs design document', () => {
+  it('docs design document: every docs component file has a row with its path and handled states', () => {
+    const text = read('docs/design/DESIGN-docs.md');
+    const at = text.indexOf('\n## Docs components\n');
+    assert.ok(at !== -1, 'DESIGN-docs.md has the section "## Docs components"');
+    const rest = text.slice(at + 1);
+    const next = rest.indexOf('\n## ', 1);
+    const section = next === -1 ? rest : rest.slice(0, next);
+    const lines = section.split('\n').filter((line) => line.startsWith('|'));
+    const cells = (line) => line.split('|').slice(1, -1).map((cell) => cell.trim());
+    assert.deepEqual(cells(lines[0] ?? ''), ['Component', 'Path', 'Handled states'], 'the table header names the three columns');
+    assert.ok(/^\|[\s|:-]+\|$/.test(lines[1] ?? ''), 'the header is followed by the separator line');
+    const rows = lines.slice(2).map((line) => cells(line));
+    for (const row of rows) assert.equal(row.length, 3, `the row "${row.join(' | ')}" has three cells`);
+
+    // The files are listed at run time, so a component added to either folder without a row fails here.
+    const expected = [
+      ...walk(join(root, 'src', 'components', 'docs')).filter((f) => f.endsWith('.astro')).map((f) => `src/components/docs/${f}`),
+      ...walk(join(root, 'src', 'layouts', 'docs')).filter((f) => f.endsWith('.astro')).map((f) => `src/layouts/docs/${f}`),
+      'public/assets/docs.js',
+    ];
+    assert.ok(expected.length >= 10, `the two folders and the script hold ${expected.length} files, at least the ten of GH-60`);
+    for (const path of expected) {
+      const own = rows.filter((row) => row[1] === `\`${path}\``);
+      assert.equal(own.length, 1, `${path}: exactly one row names it in backticks`);
+      const base = path.split('/').pop();
+      assert.equal(own[0][0], path.endsWith('.astro') ? base.replace(/\.astro$/, '') : base, `${path}: the first cell is the file name without its extension`);
+      assert.notEqual(own[0][2], '', `${path}: the handled states are written`);
+    }
+    for (const row of rows) {
+      const named = /^`([^`]+)`$/.exec(row[1]);
+      assert.ok(named !== null && existsSync(join(root, named[1])), `${row[0]}: the path cell ${row[1]} names a file that exists`);
     }
   });
 });

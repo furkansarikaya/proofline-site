@@ -31,6 +31,12 @@ Every `uses:` entry of every workflow is pinned to the full 40-character commit 
 
 Job `verify` now pins three actions: `actions/checkout` v7.0.1, `actions/setup-node` v7.1.0 and `actions/cache` v6.1.0 (`55cc8345863c7cc4c66a329aec7e433d2d1c52a9`), each by full commit SHA with the tag in a comment. `setup node` sets `cache: npm` explicitly, because `package.json` has no `packageManager` field. Two steps sit between `setup node` and `install`: `playwright version` reads the exact `playwright` pin from `package.json` devDependencies (it fails, and writes no output, when the pin is missing), and `playwright cache` restores and saves `~/.cache/ms-playwright` under the key `playwright-${{ runner.os }}-<pin>`. The `install` step runs `npm ci && npx playwright install --with-deps chromium` up to 3 times with a 10 second pause between attempts and none after the last; a third failure fails the step. The numbers are the product owner's. A cache hit saves only the browser download (`--with-deps` still installs system packages), the first run of a branch has no cache, and a download that hangs rather than fails is not retried and still meets `timeout-minutes: 5`.
 
+## Amendment 2026-12-02 (GH-60: per-file test times and the timeout rule)
+
+`timeout-minutes` of job `verify` may be raised only for a proven download slowness (a step log that shows the browser or package download as the slow part). A stalled or slowing test is never solved by raising the timeout: the test itself is fixed. This narrows the earlier "raised, not tuned" sentence, which stays valid for a slow Chromium download only. The rule is the product owner's (2026-12-02).
+
+The `node --test` step still runs `npm test`; its `package.json` body now adds the reporter `tests/file-times.mjs` next to `spec`, so the log prints one `file time: <path> <ms> ms` line per test file as each file ends (hooks included, ` (failed)` on a failing file). Budget per test file on the CI runner: at most 60 s, except `tests/indexing.test.mjs` at most 150 s (its `variant builds` suite took 98 s to 99 s in run 46878147572); speeding that file up is a follow-up task. The stall of run 46878147572 attempt 1 was not traced to a cause inside a test file; the child processes the tests start (`spawnSync` and the `node --test` sweep runner) now carry timeouts, and the sweep runner is killed with its whole process group.
+
 ## Alternatives considered
 
 - Build-only CI with checks run by hand: nothing would block a red sync PR (FR-13) or a CSP regression. Rejected.
