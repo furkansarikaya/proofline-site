@@ -3,7 +3,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
@@ -807,10 +807,12 @@ describe('workflow', () => {
     assert.equal(node(['scripts/check-workflows.mjs']).status, 0);
   });
 
-  it('ci.yml pins both actions to a commit SHA with a version comment', () => {
+  it('ci.yml pins its three actions to a commit SHA with a version comment', () => {
     const lines = read('.github/workflows/ci.yml').split('\n').filter((line) => /^\s*uses:/.test(line));
-    assert.equal(lines.length, 2);
-    for (const line of lines) assert.match(line, /^\s*uses: actions\/(checkout|setup-node)@[0-9a-f]{40} # v7\.\d+\.\d+$/);
+    assert.equal(lines.length, 3);
+    assert.deepEqual(lines.map((line) => line.match(/uses: actions\/([\w-]+)@/)?.[1]), ['checkout', 'setup-node', 'cache']);
+    for (const line of lines) assert.match(line, /^\s*uses: actions\/(checkout|setup-node|cache)@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
+    assert.equal(lines[2].trim(), 'uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0');
   });
 
   it('verify job has a 5 minute timeout from measured runs', () => {
@@ -853,16 +855,107 @@ describe('workflow', () => {
     assert.deepEqual(Object.keys(wf.jobs ?? {}), ['verify']);
     assert.equal(wf.jobs.verify.name ?? 'verify', 'verify');
     assert.equal(`${wf.name} / ${wf.jobs.verify.name ?? 'verify'}`, 'ci / verify');
-    assert.deepEqual(steps().map((s) => s.name), ['checkout', 'setup node', 'install', 'node --test', 'build', 'determinism compare', 'link check', 'axe', 'performance slot']);
+    assert.deepEqual(steps().map((s) => s.name), ['checkout', 'setup node', 'playwright version', 'playwright cache', 'install', 'node --test', 'build', 'determinism compare', 'link check', 'axe', 'performance slot']);
     const byName = Object.fromEntries(steps().map((s) => [s.name, s]));
     assert.match(byName.install?.run ?? '', /npm ci/);
     assert.match(byName.install?.run ?? '', /npx playwright install --with-deps chromium/);
     assert.equal(byName['setup node']?.with?.['node-version-file'], '.node-version');
+    assert.equal(byName['setup node']?.with?.cache, 'npm');
     assert.equal(byName['node --test']?.run, 'npm test');
     assert.equal(byName.build?.run, 'npm run build');
     assert.equal(byName['determinism compare']?.run, 'npm run check:determinism');
     assert.equal(byName['link check']?.run, 'npm run check:links');
     assert.equal(byName.axe?.run, 'npm run test:axe');
+  });
+
+  /** Run a step's script the way the runner does for a step without `shell:`: `bash -e`. */
+  function runStep(script, { cwd, env = {} }) {
+    const r = spawnSync('bash', ['-e', '-c', script], { cwd, env: { ...process.env, ...env }, encoding: 'utf8', timeout: 30000 });
+    return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  }
+  const stepRun = (name) => String(steps().find((s) => s.name === name)?.run ?? '');
+
+  it('playwright cache is keyed by the Playwright pin', () => {
+    const byName = Object.fromEntries(steps().map((s) => [s.name, s]));
+    assert.equal(byName['playwright version']?.id, 'playwright');
+    assert.equal(byName['playwright cache']?.uses, 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
+    assert.deepEqual(byName['playwright cache']?.with, {
+      path: '~/.cache/ms-playwright',
+      key: 'playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}',
+    });
+  });
+
+  it('playwright version writes the pin of package.json to the step output', () => {
+    const script = stepRun('playwright version');
+    assert.ok(script.length > 0, 'the step has a run script');
+    const pkg = JSON.parse(read('package.json'));
+    const withPin = (pin) => {
+      const copy = JSON.parse(JSON.stringify(pkg));
+      if (pin === undefined) delete copy.devDependencies.playwright;
+      else copy.devDependencies.playwright = pin;
+      return copy;
+    };
+    const fixture = (copy) => makeTree({ 'package.json': JSON.stringify(copy), out: '' });
+
+    const dir = fixture(withPin('1.66.0'));
+    const changed = runStep(script, { cwd: dir, env: { GITHUB_OUTPUT: join(dir, 'out') } });
+    assert.equal(changed.status, 0, changed.stderr);
+    assert.equal(changed.stdout, 'version=1.66.0\n');
+    assert.equal(readFileSync(join(dir, 'out'), 'utf8'), 'version=1.66.0\n');
+
+    const real = makeTree({ out: '' });
+    const actual = runStep(script, { cwd: root, env: { GITHUB_OUTPUT: join(real, 'out') } });
+    assert.equal(actual.status, 0, actual.stderr);
+    assert.equal(actual.stdout, `version=${pkg.devDependencies.playwright}\n`);
+    assert.equal(readFileSync(join(real, 'out'), 'utf8'), `version=${pkg.devDependencies.playwright}\n`);
+
+    const noDev = JSON.parse(JSON.stringify(pkg));
+    delete noDev.devDependencies;
+    for (const copy of [withPin(undefined), noDev]) {
+      const missing = fixture(copy);
+      const result = runStep(script, { cwd: missing, env: { GITHUB_OUTPUT: join(missing, 'out') } });
+      assert.notEqual(result.status, 0, 'a missing pin fails the step');
+      assert.equal(readFileSync(join(missing, 'out'), 'utf8'), '', 'no version line is written');
+      assert.doesNotMatch(result.stdout, /version=/);
+      assert.match(result.stderr, /no devDependencies\.playwright/);
+    }
+  });
+
+  it('install retries 3 times with 10 second pauses and fails after the third failed attempt', () => {
+    const script = stepRun('install');
+    assert.ok(script.length > 0, 'the step has a run script');
+    // Stubs log "<name> <args>"; the attempt number is the count of npm calls. In attempts up to FAIL_FIRST the odd ones fail in npm, the even ones in npx.
+    const stub = (name, failing) => `#!/bin/sh\necho "${name} $*" >> "$STUB_LOG"\n${failing}`;
+    const dir = makeTree({
+      'bin/npm': stub('npm', 'n=$(grep -c "^npm " "$STUB_LOG")\nif [ "$n" -le "$FAIL_FIRST" ] && [ $((n % 2)) -eq 1 ]; then exit 1; fi\nexit 0\n'),
+      'bin/npx': stub('npx', 'n=$(grep -c "^npm " "$STUB_LOG")\nif [ "$n" -le "$FAIL_FIRST" ] && [ $((n % 2)) -eq 0 ]; then exit 1; fi\nif [ "$n" -eq "${FAIL_NPX_AT:-0}" ]; then exit 1; fi\nexit 0\n'),
+      'bin/sleep': stub('sleep', 'exit 0\n'),
+      'calls.log': '',
+    });
+    for (const name of ['npm', 'npx', 'sleep']) chmodSync(join(dir, 'bin', name), 0o755);
+    const attempt = ['npm ci', 'npx playwright install --with-deps chromium'];
+    const run = (failFirst, failNpxAt = 0) => {
+      writeFileSync(join(dir, 'calls.log'), '');
+      const result = runStep(script, { cwd: dir, env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, STUB_LOG: join(dir, 'calls.log'), FAIL_FIRST: String(failFirst), FAIL_NPX_AT: String(failNpxAt) } });
+      return { status: result.status, calls: readFileSync(join(dir, 'calls.log'), 'utf8').trimEnd().split('\n') };
+    };
+
+    const third = run(2);
+    assert.equal(third.status, 0, 'success on the third attempt exits 0');
+    assert.deepEqual(third.calls, ['npm ci', 'sleep 10', ...attempt, 'sleep 10', ...attempt]);
+
+    const failed = run(3);
+    assert.notEqual(failed.status, 0, 'three failed attempts fail the step');
+    assert.deepEqual(failed.calls, ['npm ci', 'sleep 10', ...attempt, 'sleep 10', 'npm ci']);
+
+    // The third attempt gets past npm ci and fails in npx: the step still fails after 3 attempts and 2 pauses.
+    const lastNpx = run(2, 3);
+    assert.notEqual(lastNpx.status, 0, 'a third attempt that fails in npx fails the step');
+    assert.deepEqual(lastNpx.calls, ['npm ci', 'sleep 10', ...attempt, 'sleep 10', ...attempt]);
+
+    const first = run(0);
+    assert.equal(first.status, 0);
+    assert.deepEqual(first.calls, attempt);
   });
 
   it('gating steps cannot be bypassed: no continue-on-error and no if condition', () => {
