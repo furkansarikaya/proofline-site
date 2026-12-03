@@ -89,7 +89,7 @@ async function searchFor(page, query, { timeout = 15000 } = {}) {
   await page.waitForFunction((selector) => {
     if (window.__failed) return true;
     const text = document.querySelector('#search .pf-summary')?.textContent ?? '';
-    if (!/(results? for|No results|sonuç bulundu|sonuç yok)/.test(text)) return false;
+    if (!/(results? for|No results|sonuç bulundu|sonuç yok|No page matches\.|Eşleşen sayfa yok\.)/.test(text)) return false;
     const count = /\d+/.test(text) ? Number(/\d+/.exec(text)[0]) : 0;
     return count === 0 || document.querySelectorAll(selector).length > 0;
   }, RESULT, { timeout });
@@ -341,25 +341,29 @@ describe('the search panel of the frozen UI S3', { timeout: 300000 }, () => {
     }
   });
 
-  // The two tests below are the frozen UI S3 rules as written. They are KNOWN DEVIATIONS the user decided to keep (reports/005-implementer.md): the Pagefind Component UI 1.6.0 has no attribute for the
-  // no-result line, and docs.js is unchanged, so the focus does not return to the trigger after the `/` key. They carry `todo`: node:test runs them, reports a failure as TODO and does not fail the run.
-  it('the key opens the panel and Esc returns the focus to the visible trigger', { todo: 'REVIEW_RULES-7 and -8: docs.js clicks the trigger without focusing it; blocked' }, async () => {
-    for (const [width, selector] of [[1280, '#b-search'], [375, '#mbar button[commandfor="search"]']]) {
-      const { context, page } = await openPage(site, EN, { width });
-      try {
-        await page.waitForSelector('#search input', { state: 'attached', timeout: 15000 });
-        await page.keyboard.press('/');
-        await waitOpen(page, true);
-        await page.keyboard.press('Escape');
-        await waitOpen(page, false);
-        assert.equal(await page.evaluate((s) => document.activeElement === document.querySelector(s), selector), true, `${width}: after the key and Esc the focus is on the visible trigger`);
-      } finally {
-        await context.close();
+  // The two tests below are the UI S3 rules of the docs search that GH-48 left open and GH-62 closed: docs.js focuses the visible trigger before it presses it, and sets the no-result line and its
+  // polite announcement on the component instance.
+  it('the key opens the panel and Esc returns the focus to the visible trigger', async () => {
+    for (const path of [EN, TR]) {
+      for (const [width, selector] of [[1280, '#b-search'], [375, '#mbar button[commandfor="search"]']]) {
+        const { context, page } = await openPage(site, path, { width });
+        try {
+          await page.waitForSelector('#search input', { state: 'attached', timeout: 15000 });
+          await page.focus('header .brand');
+          assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('header .brand')), true, `${path} ${width}: the focus starts on the brand link`);
+          await page.keyboard.press('/');
+          await waitOpen(page, true);
+          await page.keyboard.press('Escape');
+          await waitOpen(page, false);
+          assert.equal(await page.evaluate((s) => document.activeElement === document.querySelector(s), selector), true, `${path} ${width}: after the key and Esc the focus is on the visible trigger`);
+        } finally {
+          await context.close();
+        }
       }
     }
   });
 
-  it('no result shows the planned line and announces it politely, in each language', { todo: 'REVIEW_PLAN-1, REVIEW_PLAN-2 and REVIEW_RULES-2: the component has no attribute for the line; blocked' }, async () => {
+  it('no result shows the planned line and announces it politely, in each language', async () => {
     for (const [path, lang] of [[EN, 'en'], [TR, 'tr']]) {
       const { context, page } = await openPage(site, path);
       try {
@@ -367,15 +371,79 @@ describe('the search panel of the frozen UI S3', { timeout: 300000 }, () => {
         await page.keyboard.press('/');
         await waitOpen(page, true);
         await page.waitForFunction(() => document.activeElement?.tagName === 'INPUT' && document.activeElement.closest('#search') !== null, null, { timeout: 15000 });
+        // The announcer of the component writes its line into a hidden live region (the elements with `aria-live`; the label and the hint hold fixed text) 100 ms after the summary and clears it 350 ms later, so one read of the regions would see nothing: record every
+        // write from here on (the observer exists before the first key is typed).
+        await page.evaluate(() => {
+          window.__writes = { polite: [], assertive: [] };
+          const last = new Map();
+          new MutationObserver(() => {
+            for (const region of document.querySelectorAll('[data-pf-sr-hidden][aria-live]')) {
+              const text = region.textContent.trim();
+              if (text !== '' && text !== last.get(region)) window.__writes[region.getAttribute('aria-live') === 'assertive' ? 'assertive' : 'polite'].push(text);
+              last.set(region, text);
+            }
+          }).observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+        });
         await page.keyboard.type('日本語');
         await page.waitForFunction(() => { const t = (document.querySelector('#search .pf-summary')?.textContent ?? '').trim(); return t !== '' && !/(\.\.\.|…)$/.test(t) && document.querySelector('#search .pf-result') === null; }, null, { timeout: 15000 });
         assert.equal((await page.locator('#search .pf-summary').textContent()).trim(), NO_RESULT[lang], `${lang}: the summary line is the planned no-result line`);
-        const regions = await page.evaluate(() => ['polite', 'assertive'].map((kind) => [...document.querySelectorAll(`[data-pf-sr-hidden][aria-live="${kind}"]`)].map((r) => r.textContent.trim()).join('')));
-        assert.equal(regions[0], NO_RESULT[lang], `${lang}: the polite region says the planned line`);
-        assert.equal(regions[1], '', `${lang}: the assertive region says nothing`);
+        // Something was announced, and the announcer has cleared its regions again: the record is complete.
+        await page.waitForFunction(() => (window.__writes.polite.length + window.__writes.assertive.length) > 0 && [...document.querySelectorAll('[data-pf-sr-hidden][aria-live]')].every((r) => r.textContent.trim() === ''), null, { timeout: 15000 });
+        const writes = await page.evaluate(() => window.__writes);
+        assert.deepEqual(writes.polite, [NO_RESULT[lang]], `${lang}: the polite region is written with the planned line, once`);
+        assert.deepEqual(writes.assertive, [], `${lang}: the assertive region is not written`);
+        assert.equal(await page.evaluate(() => document.querySelector('#search .pf-summary').closest('[aria-live="assertive"]') === null), true, `${lang}: the visible line is not inside an assertive region`);
       } finally {
         await context.close();
       }
+    }
+  });
+
+  it('a search with a result shows neither planned line', async () => {
+    for (const [path, lang] of [[EN, 'en'], [TR, 'tr']]) {
+      const { context, page } = await openPage(site, path);
+      try {
+        const hrefs = await searchFor(page, lang === 'en' ? 'daily' : 'günlük');
+        assert.ok(hrefs.length >= 1, `${lang}: the query finds a page`);
+        assert.doesNotMatch((await page.locator('#search .pf-summary').textContent()).trim(), /No page matches|Eşleşen sayfa yok/, `${lang}: the summary is not the no-result line`);
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
+  it('the fragment search opens the panel with the focus in the field', async () => {
+    // The page has fired `load` when the navigation resolves (goto and waitForURL wait for it), and docs.js opens the panel in its `load` handler: the state is read, not waited for.
+    const state = (page) => page.evaluate(() => ({ open: document.getElementById('search')?.open === true, field: document.activeElement?.tagName === 'INPUT' && document.activeElement.closest('#search') !== null }));
+    // The link of the Turkish panel, followed.
+    const link = await openPage(site, TR);
+    try {
+      await link.page.waitForSelector('#search input', { state: 'attached', timeout: 15000 });
+      await link.page.keyboard.press('/');
+      await waitOpen(link.page, true);
+      await Promise.all([link.page.waitForURL((url) => url.pathname === '/docs/' && url.hash === '#search', { waitUntil: 'load', timeout: 15000 }), link.page.click('#search .sb-note a')]);
+      assert.deepEqual(await state(link.page), { open: true, field: true }, 'the link: /docs/ loads with the panel open and the focus in the field');
+      assert.equal(await link.page.evaluate(() => document.getElementById('search').matches(':modal')), true, 'the link: the panel of /docs/ is open as a modal');
+    } finally {
+      await link.context.close();
+    }
+    // The address opened directly, then Esc: the focus returns to the trigger.
+    const direct = await openPage(site, '/docs/#search');
+    try {
+      assert.deepEqual(await state(direct.page), { open: true, field: true }, 'direct: /docs/#search loads with the panel open and the focus in the field');
+      await direct.page.keyboard.press('Escape');
+      await waitOpen(direct.page, false);
+      assert.equal(await direct.page.evaluate(() => document.activeElement === document.getElementById('b-search')), true, 'direct: after Esc the focus is on the visible trigger');
+    } finally {
+      await direct.context.close();
+    }
+    // Without the fragment the panel stays closed.
+    const plain = await openPage(site, '/docs/');
+    try {
+      await plain.page.waitForFunction(() => customElements.get('pagefind-input') !== undefined, null, { timeout: 15000 });
+      assert.deepEqual(await state(plain.page), { open: false, field: false }, 'plain: /docs/ loads with the panel closed');
+    } finally {
+      await plain.context.close();
     }
   });
 });

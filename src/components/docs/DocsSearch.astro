@@ -3,8 +3,8 @@
 // icon-only trigger of the button row of the phone (`compact`) and the panel (`panel`). The panel is the Pagefind Component UI in a native modal dialog (`dialog#search`): the field and
 // the results are the elements `pagefind-input`, `pagefind-summary` and `pagefind-results`, which the module script of the docs layout (/pagefind/pagefind-component-ui.js) upgrades.
 // The triggers open and close the dialog with the HTML invoker commands (`commandfor`, `command`), so the markup needs no script of its own for it: Esc and, with `closedby="any"`, a click on the backdrop close the dialog natively, the
-// first focusable element (the field) takes the focus when it opens, and the keys `/` and Control or Command with K are docs.js, which clicks `#b-search` (a second click on the open
-// dialog leaves it open). Pagefind picks the index of the page's language from `<html lang>`. The trigger content is static, so its width does not change when the scripts run; the
+// first focusable element (the field) takes the focus when it opens, and the keys `/` and Control or Command with K are docs.js, which focuses and clicks `#b-search` (the compact trigger below 820px; a second click on the open
+// dialog leaves it open, and Esc returns the focus to that trigger). docs.js also gives the summary its no-result line from `data-none` and opens the panel for `/docs/#search`. Pagefind picks the index of the page's language from `<html lang>`. The trigger content is static, so its width does not change when the scripts run; the
 // markup holds no style attribute. The panel sits in the docs layout and not in the header: a modal dialog is not drawn inside a header slot that is `display: none` below 820px.
 // There is one `#b-search` and one `#search` on a page; the compact trigger has no id. The icon is src/assets/icons/search.svg (DESIGN.md header rule 4), drawn at 20 by 20.
 import Search from '../../assets/icons/search.svg';
@@ -19,8 +19,8 @@ interface Props {
 const { lang, compact = false, panel = false } = Astro.props;
 
 const TEXT = {
-  en: { name: 'Search the docs. Shortcut: slash, or Control K', word: 'Search', field: 'Search the docs', close: 'Esc, close search', note: 'Type to search the English docs.', other: null },
-  tr: { name: 'Belgelerde ara. Kısayol: eğik çizgi veya Control K', word: 'Ara', field: 'Belgelerde ara', close: 'Esc, aramayı kapat', note: 'Türkçe belgelerde aramak için yaz.', other: 'Search the English docs' },
+  en: { name: 'Search the docs. Shortcut: slash, or Control K', word: 'Search', field: 'Search the docs', close: 'Esc, close search', note: 'Type to search the English docs.', none: 'No page matches.', other: null },
+  tr: { name: 'Belgelerde ara. Kısayol: eğik çizgi veya Control K', word: 'Ara', field: 'Belgelerde ara', close: 'Esc, aramayı kapat', note: 'Türkçe belgelerde aramak için yaz.', none: 'Eşleşen sayfa yok.', other: 'Search the English docs' },
 }[lang];
 const KEYS = '/ Control+K Meta+K';
 ---
@@ -33,7 +33,7 @@ const KEYS = '/ Control+K Meta+K';
         <button type="button" class="sb-close" commandfor="search" command="close" aria-label={TEXT.close}>Esc</button>
       </div>
       <p class="sb-note">{TEXT.note}{TEXT.other !== null && <Fragment>{' '}<a href="/docs/#search" lang="en" hreflang="en">{TEXT.other}</a></Fragment>}</p>
-      <pagefind-summary />
+      <pagefind-summary data-none={TEXT.none} />
       <pagefind-results hide-sub-results />
     </dialog>
   ) : compact ? (
