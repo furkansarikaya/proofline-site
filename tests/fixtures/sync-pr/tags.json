@@ -1,0 +1,44 @@
+[
+  {
+    "name": "v0.0.173",
+    "commit": {
+      "sha": "b6d7f0ffc0e4177bbcbf8b135f1bc607b94823dd",
+      "url": "https://api.github.com/repos/furkansarikaya/proofline/commits/b6d7f0ffc0e4177bbcbf8b135f1bc607b94823dd"
+    }
+  },
+  {
+    "name": "latest",
+    "commit": {
+      "sha": "e000e000e000e000e000e000e000e000e000e000",
+      "url": "https://api.github.com/repos/furkansarikaya/proofline/commits/e000e000e000e000e000e000e000e000e000e000"
+    }
+  },
+  {
+    "name": "v0.0.174",
+    "commit": {
+      "sha": "d174d174d174d174d174d174d174d174d174d174",
+      "url": "https://api.github.com/repos/furkansarikaya/proofline/commits/d174d174d174d174d174d174d174d174d174d174"
+    }
+  },
+  {
+    "name": "v0.0.175-rc1",
+    "commit": {
+      "sha": "f175f175f175f175f175f175f175f175f175f175",
+      "url": "https://api.github.com/repos/furkansarikaya/proofline/commits/f175f175f175f175f175f175f175f175f175f175"
+    }
+  },
+  {
+    "name": "v0.0.171",
+    "commit": {
+      "sha": "a171a171a171a171a171a171a171a171a171a171",
+      "url": "https://api.github.com/repos/furkansarikaya/proofline/commits/a171a171a171a171a171a171a171a171a171a171"
+    }
+  },
+  {
+    "name": "nightly",
+    "commit": {
+      "sha": "e111e111e111e111e111e111e111e111e111e111",
+      "url": "https://api.github.com/repos/furkansarikaya/proofline/commits/e111e111e111e111e111e111e111e111e111e111"
+    }
+  }
+]
