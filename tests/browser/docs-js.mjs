@@ -447,6 +447,38 @@ describe('docs.js in Chromium', { timeout: 300000 }, () => {
     assert.deepEqual(without.errors, []);
   });
 
+  it('docs.js: the shortcut focuses the trigger before it clicks it', async () => {
+    // GH-62 AC-1: the native dialog returns the focus to the element that had it when it opened, so the trigger must hold the focus at the moment of its click.
+    const withButton = await withPage({}, async (page, _context, errors) => {
+      await page.evaluate(() => {
+        window.__at = [];
+        document.getElementById('b-search').remove(); // the probe takes the place of the layout's trigger, so the keys press it and open nothing
+        const button = document.createElement('button');
+        button.id = 'b-search';
+        button.type = 'button';
+        button.addEventListener('click', () => { window.__at.push(document.activeElement === button); });
+        document.querySelector('[data-search-slot]').append(button);
+        document.querySelector('header .brand').focus();
+      });
+      await page.keyboard.press('/');
+      await page.keyboard.press('Control+K');
+      await page.keyboard.press('Meta+K');
+      return { at: await page.evaluate(() => window.__at), active: await page.evaluate(() => document.activeElement?.id), errors };
+    });
+    assert.deepEqual(withButton.at, [true, true, true], 'the probe is the focused element at each of its three clicks, one click per key');
+    assert.equal(withButton.active, 'b-search', 'after the keys the probe holds the focus');
+    assert.deepEqual(withButton.errors, []);
+
+    const without = await withPage({}, async (page, _context, errors) => {
+      await page.evaluate(() => { document.getElementById('b-search').remove(); document.querySelector('header .brand').focus(); });
+      await page.keyboard.press('/');
+      await page.keyboard.press('Control+K');
+      return { active: await page.evaluate(() => document.activeElement === document.querySelector('header .brand')), errors };
+    });
+    assert.equal(without.active, true, 'with no search button the focus does not move');
+    assert.deepEqual(without.errors, []);
+  });
+
   it('docs.js: no error on a bare page', async () => {
     const m = await withPage({ path: BARE }, async (page, context, errors) => {
       const facts = await page.evaluate(() => ({ outline: document.querySelectorAll('nav#toc').length, copy: document.querySelectorAll('button.copy').length, search: document.querySelectorAll('#b-search').length, js: document.documentElement.classList.contains('js'), h1: document.querySelectorAll('h1').length }));

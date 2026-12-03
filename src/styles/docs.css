@@ -806,12 +806,11 @@ html.js .bar [data-search-slot] {
   }
 }
 
-/* The one-row header (brand, menu, trigger, three tools) is wider than the viewport between 821px and about 950px once the web font has loaded: the menu (its widest, the Turkish
-   one, cannot get narrower) and the tools keep their width, and the slot has no room left (the slot does not shrink, so the trigger never leaves it). So on a docs page, from 820px (where
-   the phone layout of components.css ends) to 899px, the header keeps the two rows of the phone layout (brand, search, tools; the menu below) with the trigger drawn in full, and from 900px
-   to 1099px the row returns with the trigger as its icon only, so the menu keeps most of its width (the word and the key return at 1100px). The accessible name is the aria-label, so it
-   does not change; the box stays 44 by 44 at least. */
-@media (min-width: 820px) and (max-width: 899px) {
+/* On a docs page the header keeps the two rows of the phone layout of components.css (brand, search and tools on the first row, the menu below at 14.5px) from 820px to 1179px, with the
+   trigger drawn in full (icon, word and key); the one row starts at 1180px, where the outline of the page also appears. With the web font loaded the Turkish menu needs 562px on one row (its
+   links 472px plus five gaps of 18px) and the English menu 526px, but only 430px are left beside the brand, the slot and the tools at 900px, so no one-row layout keeps every link on one line
+   there (GH-62 AC-4); the slot does not shrink, so the trigger never leaves it. The accessible name is the aria-label, and the box stays 44 by 44 at least. */
+@media (min-width: 820px) and (max-width: 1179px) {
   html.js .bar:has([data-search-slot]) {
     flex-wrap: wrap;
     gap: 8px 16px;
@@ -836,17 +835,6 @@ html.js .bar [data-search-slot] {
 
   html.js .bar:has([data-search-slot]) .tools {
     margin-left: 0;
-  }
-}
-
-@media (min-width: 900px) and (max-width: 1099px) {
-  .bar .search-btn {
-    padding: 0;
-  }
-
-  .bar .search-btn .st,
-  .bar .search-btn kbd {
-    display: none;
   }
 }
 

@@ -19,6 +19,7 @@ sweepStale();
 
 const HEIGHT = 900;
 const WORKFLOW = '/docs/concepts/workflow/';
+const DAILY_EN = '/docs/guides/daily-use/';
 const DAILY_TR = '/tr/docs/guides/gunluk-kullanim/';
 
 let site;
@@ -327,7 +328,7 @@ describe('docs layout in Chromium', { timeout: 300000 }, () => {
     // TASK-057 (AC-3, S1 and S2): from 820 px the header slot holds the one trigger in a box of at least 44 by 44 between the menu and the tools; below 820 px the slot is not shown and the
     // trigger at the end of the button row is the one search control; neighbours do not move once the page is first drawn. Geometry only, light and dark.
     for (const scheme of ['light', 'dark']) {
-      for (const [width, wide] of [[1280, true], [1000, true], [900, true], [899, true], [821, true], [820, true], [819, false], [375, false]]) {
+      for (const [width, wide] of [[1280, true], [1180, true], [1179, true], [1099, true], [1000, true], [900, true], [899, true], [821, true], [820, true], [819, false], [375, false]]) {
         const m = await withPage({ width, scheme, need: [...NEED, '#b-search', '#mbar button[commandfor="search"]'] }, async (page) => {
           const first = await page.evaluate(inPage(`
             const q = (s) => document.querySelector(s);
@@ -355,9 +356,9 @@ describe('docs layout in Chromium', { timeout: 300000 }, () => {
           assert.ok(m.first.slotShown && m.first.triggerShown && !m.first.compactShown, `${label}: the header trigger is shown, the compact one is not`);
           assert.ok(slot.width >= 44 && slot.height >= 44, `${label}: the slot box is at least 44 by 44 (${slot.width} by ${slot.height})`);
           assert.ok(trigger.width >= 44 && trigger.height >= 44, `${label}: the trigger is at least 44 by 44 (${trigger.width} by ${trigger.height})`);
-          // From 900 px the header is one row (brand, menu, slot, tools); from 820 to 899 px the docs header keeps the two rows of the phone layout of the site header (fix round 2: with the web font loaded
-          // the one row is wider than the viewport there), the menu on the second row, and the slot sits between the brand and the tools.
-          const oneRow = width >= 900;
+          // From 1180 px the header is one row (brand, menu, slot, tools); from 820 to 1179 px the docs header keeps the two rows of the phone layout of the site header (GH-62: with the web font loaded
+          // the Turkish menu does not fit one row beside the trigger below 1180 px), the menu on the second row, and the slot sits between the brand and the tools.
+          const oneRow = width >= 1180;
           assert.ok((oneRow ? nav.right : brand.right) <= slot.left + 1 && slot.right <= tools.left + 1, `${label}: the slot sits before the tools and after the ${oneRow ? 'menu' : 'brand'}`);
           assert.equal(nav.top >= slot.bottom - 1, !oneRow, `${label}: the menu is on a second row below the slot exactly when the header has two rows (${nav.top} ${slot.bottom})`);
         } else {
@@ -367,6 +368,24 @@ describe('docs layout in Chromium', { timeout: 300000 }, () => {
           assert.ok(compact.width >= 44 && compact.height >= 44, `${label}: the compact trigger is at least 44 by 44 (${compact.width} by ${compact.height})`);
         }
         for (const name of ['slot', 'nav', 'tools', 'brand']) assert.deepEqual(m.later[name], m.first.state[name], `${label}: the ${name} box does not move after the fonts are ready`);
+      }
+    }
+  });
+
+  it('each docs menu link is one line from 900 to 1099 px in both languages', async () => {
+    // GH-62 AC-4: the docs header keeps two rows below 1180 px, so every link of the menu is as high at 900, 1000 and 1099 px as the same link at 1280 px, with the web font loaded (withPage waits
+    // for document.fonts.ready; the pages need only the menu, the trigger and the slot, the short English page has no outline or code block), no sideways scroll and a search slot of at least 44 by 44.
+    for (const [path, lang] of [[DAILY_EN, 'en'], [DAILY_TR, 'tr']]) {
+      const measure = (width) => withPage({ path, width, need: ['header nav a', '#b-search', 'header [data-search-slot]'] }, (page) => page.evaluate(inPage(`
+        const slot = box(document.querySelector('[data-search-slot]'));
+        return { links: [...document.querySelectorAll('header nav a')].map((a) => [a.textContent.trim(), box(a).height]), slot: [slot.width, slot.height], over: document.documentElement.scrollWidth - document.documentElement.clientWidth };`)));
+      const base = await measure(1280);
+      assert.ok(base.links.length >= 4, `${lang}: the menu has its links (${base.links.length})`);
+      for (const width of [900, 1000, 1099]) {
+        const m = await measure(width);
+        assert.deepEqual(m.links, base.links, `${lang} ${width}: every menu link box is as high as at 1280 px (one line)`);
+        assert.equal(m.over, 0, `${lang} ${width}: no horizontal overflow`);
+        assert.ok(m.slot[0] >= 44 && m.slot[1] >= 44, `${lang} ${width}: the slot is at least 44 by 44 (${m.slot})`);
       }
     }
   });

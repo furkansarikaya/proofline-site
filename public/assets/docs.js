@@ -1,6 +1,5 @@
-/* docs.js: the script of the docs pages (TASK-053, docs/design/DESIGN-docs.md "Scripts"). Same origin, synchronous in the head, no cookie, no request. It keeps the saved theme
-   (the one key it stores is theme), runs the copy buttons, opens the menu panels, marks the heading in view in the outline and presses the search button for the keys
-   / and Control or Command with K when the header has one. The page reads without it. At most 4096 bytes. */
+/* docs.js: the script of the docs pages (docs/design/DESIGN-docs.md "Scripts"). Same origin, synchronous, no cookie, no request: theme, copy buttons, menu panels, outline,
+   the search keys, the no-result text and the #search address. The page reads without it. At most 4096 bytes. */
 (function () {
   var d = document.documentElement, m = matchMedia('(prefers-color-scheme: dark)'), s, t, o;
   try { s = localStorage.getItem('theme'); } catch (e) {}
@@ -35,6 +34,8 @@
     new Promise(function (y) { y(navigator.clipboard.writeText(p.textContent)); }).then(ok, no);
   }
 
+  function find(s) { if (!s.offsetWidth) s = document.querySelector('.search-btn-m') || s; s.focus(); s.click(); }
+
   function menu(b) {
     var p = $(b.getAttribute('data-menu')), open = !p.classList.contains('open');
     p.classList.toggle('open', open);
@@ -59,7 +60,7 @@
   }
 
   addEventListener('DOMContentLoaded', function () {
-    var b = $('b-theme');
+    var b = $('b-theme'), y = document.querySelector('pagefind-summary'), P = window.PagefindComponents, i, a;
     name();
     if (b) b.addEventListener('click', function () {
       var n = cur() === 'dark' ? 'light' : 'dark';
@@ -77,10 +78,15 @@
       if (!s) return;
       if ((k === '/' && !f && !e.ctrlKey && !e.metaKey && !e.altKey) || ((e.ctrlKey || e.metaKey) && k === 'k')) {
         e.preventDefault();
-        s.click();
+        find(s);
       }
     });
+    if (P && y) {
+      i = P.getInstanceManager().getInstance(); a = i.announce; i.setTranslations({ zero_results: y.dataset.none });
+      i.announce = function (k, v, p) { a.call(i, k, v, k === 'zero_results' ? 'polite' : p); };
+    }
     outline();
   });
+  addEventListener('load', function () { if (location.hash === '#search' && $('b-search')) find($('b-search')); });
   if (m.addEventListener) m.addEventListener('change', name);
 })();
