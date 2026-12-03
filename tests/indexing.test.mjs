@@ -1,10 +1,11 @@
 // Node tests for the indexing switch, the sitemap, robots.txt and the verification tags (TASK-006).
 // The first group tests src/lib/indexing.ts as plain functions. The second group builds the real site once per variant of the four environment
-// variables, sequentially, in a `before` hook (so the per-test budgets measure assertions only), into one folder of its own inside the repository.
+// variables, concurrently (one build per available core at most, each into its own folder), in a `before` hook (so the per-test budgets measure assertions only), into one folder of its own inside the repository.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { availableParallelism } from 'node:os';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -324,11 +325,55 @@ function headSignature($) {
     .filter((s) => wanted.includes(s));
 }
 
+/** One site build as a child process, with the status, stdout and stderr kept as spawnSync gave them (status null after a timeout or a failed start) and the start and end events of the build, numbered by the nextTick counter handed in (no clock is read). */
+function runBuild(name, outDir, env, nextTick) {
+  return new Promise((resolve) => {
+    const startedAt = nextTick();
+    const child = spawn(process.execPath, [join(root, 'node_modules', 'astro', 'bin', 'astro.mjs'), 'build', '--outDir', outDir], { cwd: root, timeout: 120000, env });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+    child.on('error', (error) => resolve({ name, outDir, status: null, stdout, stderr: `${stderr}${error.message}`, startedAt, endedAt: nextTick() }));
+    child.on('close', (status) => resolve({ name, outDir, status, stdout, stderr, startedAt, endedAt: nextTick() }));
+  });
+}
+
+/** One lane: its builds one after another, each record returned as a value (no queue is shifted, no record is assigned). */
+const runLane = async ([next, ...rest], base, scrubbed, nextTick) => {
+  if (next === undefined) return [];
+  const [name, env] = next;
+  const record = await runBuild(name, join(base, name), { ...scrubbed, ...env }, nextTick);
+  return [record, ...(await runLane(rest, base, scrubbed, nextTick))];
+};
+
+/** A counter owned by its closure: every call returns the next whole number, so the start and end events of all builds fall in one total order without a clock. */
+const tickCounter = () => {
+  let count = 0;
+  return () => {
+    count += 1;
+    return count;
+  };
+};
+
+/** How many builds ran at once, derived from the start and end events the records carry: the most builds that were running at the moment one of them started. */
+const peakOf = (records) => Math.max(0, ...records.map((r) => records.filter((o) => o.startedAt <= r.startedAt && o.endedAt > r.startedAt).length));
+
+describe('peakOf', () => {
+  const at = (startedAt, endedAt) => ({ startedAt, endedAt });
+
+  it('counts the builds running at the moment one starts, not the ones that already ended', () => {
+    assert.equal(peakOf([at(1, 4), at(2, 5), at(3, 6)]), 3, 'three overlapping builds');
+    assert.equal(peakOf([at(1, 2), at(3, 4)]), 1, 'two sequential builds');
+    assert.equal(peakOf([at(1, 2), at(3, 5), at(4, 6)]), 2, 'a build that already ended does not count');
+  });
+});
+
 describe('variant builds', () => {
-  const builds = {};
+  let builds = {};
   let parent = '';
 
-  before(() => {
+  before(async () => {
     mkdirSync(join(root, '.cache'), { recursive: true });
     parent = mkdtempSync(join(root, '.cache', 'proofline-indexing-'));
     const scrubbed = { ...process.env };
@@ -336,13 +381,15 @@ describe('variant builds', () => {
     // The home pages read the pin facts of the pinned documents while they are built (TASK-019): the fetch runs once, before the variant builds.
     const fetched = spawnSync(process.execPath, [join(root, 'scripts', 'sync.mjs'), 'fetch'], { cwd: root, encoding: 'utf8', timeout: 120000, env: scrubbed });
     assert.equal(fetched.status, 0, `the fetch of the pinned documents exits 0: ${(fetched.stdout ?? '') + (fetched.stderr ?? '')}`.slice(-400));
-    for (const [name, env] of Object.entries(VARIANTS)) {
-      const outDir = join(parent, name);
-      const r = spawnSync(process.execPath, [join(root, 'node_modules', 'astro', 'bin', 'astro.mjs'), 'build', '--outDir', outDir], {
-        cwd: root, encoding: 'utf8', timeout: 120000, env: { ...scrubbed, ...env },
-      });
-      builds[name] = { name, outDir, status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
-    }
+    // The first variant builds alone: a cold vite dependency cache (node_modules/.vite) is filled by one build, because builds that start together on a cold cache race in the optimizer and one of them can exit 1.
+    // The rest run at once, at most one per available core (the variants are split over that many lanes), each into its own folder; the records come back as values.
+    const [firstEntry, ...restEntries] = Object.entries(VARIANTS);
+    const bound = Math.min(availableParallelism(), restEntries.length);
+    const lanes = Array.from({ length: bound }, (_, lane) => restEntries.filter((_entry, index) => index % bound === lane));
+    const nextTick = tickCounter();
+    const firstRecords = await runLane([firstEntry], parent, scrubbed, nextTick);
+    const records = [...firstRecords, ...(await Promise.all(lanes.map((slice) => runLane(slice, parent, scrubbed, nextTick)))).flat()];
+    builds = Object.fromEntries(records.map((record) => [record.name, record]));
   }, { timeout: 900000 });
 
   after(() => {
@@ -363,6 +410,21 @@ describe('variant builds', () => {
   const sitemapEntries = (b) => sitemapOf(b)('url').toArray().map((url) => {
     const $url = sitemapOf(b)(url);
     return { loc: $url.children('loc').text(), links: $url.children('xhtml\\:link').toArray().map((l) => ({ hreflang: l.attribs.hreflang, href: l.attribs.href })) };
+  });
+
+  it('the variant builds run at once, up to the available parallelism', () => {
+    // The first variant builds alone; the other variants are the concurrent phase.
+    const expected = Math.min(availableParallelism(), Object.keys(VARIANTS).length - 1);
+    assert.equal(Object.keys(builds).length, Object.keys(VARIANTS).length, 'every variant has a build record');
+    assert.equal(Object.values(builds).filter((b) => b.endedAt === undefined).length, 0, 'no build is left running');
+    assert.equal(peakOf(Object.values(builds)), expected, 'the builds ran at once up to the bound');
+  });
+
+  it('the first variant build ends before any other starts, so the shared dependency cache is filled once', () => {
+    const [first, ...others] = Object.keys(VARIANTS).map((name) => builds[name]);
+    assert.ok(first && others.length > 0 && others.every(Boolean), 'every variant has a build record');
+    assert.ok(Number.isInteger(first.endedAt), 'the first build has an end event');
+    assert.equal(others.filter((o) => o.startedAt < first.endedAt).length, 0, 'no other build starts before the first has ended');
   });
 
   it('closed build: noindex on every page, closed robots.txt, no sitemap and the blocked log line', () => {
