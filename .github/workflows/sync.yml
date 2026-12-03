@@ -1,0 +1,60 @@
+name: sync
+
+# Moves the pinned proofline commit (sync/pin.json and sync/lock.json) on the branch sync/proofline and opens or updates the one
+# pull request for it (ADR 0003 point 8, ADR 0012). It never merges and starts no other workflow. The token is in the environment
+# of the steps prepare and publish only; the build step runs the project's own install and build without it.
+
+on:
+  schedule:
+    - cron: '23 5 * * 1' # every Monday 05:23 UTC, off the full hour on purpose
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'proofline commit to pin, 40 lower-case hexadecimal characters; empty follows the newest proofline tag that is ahead'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: sync-proofline
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10 # not measured yet: the first real run (TASK-062) measures it
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: setup node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: prepare
+        id: prepare
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMIT: ${{ inputs.commit }}
+        run: node scripts/sync.mjs pr-prepare "$COMMIT"
+      - name: build
+        id: build
+        if: steps.prepare.outputs.due == 'true'
+        run: |
+          set +e
+          { npm ci && npm run build; } 2>&1 | tee "$RUNNER_TEMP/sync-build.log"
+          echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+      - name: publish
+        id: publish
+        if: steps.prepare.outputs.due == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_STATUS: ${{ steps.build.outputs.status }}
+        run: node scripts/sync.mjs pr-publish "$BUILD_STATUS" "$RUNNER_TEMP/sync-build.log"
