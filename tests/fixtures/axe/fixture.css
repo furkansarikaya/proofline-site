@@ -1,0 +1,28 @@
+/* Sizes the buttons of target-size/index.html. The page sets no inline style: the Content-Security-Policy of vercel.json (style-src 'self') blocks it,
+   so the sizes come from this linked file.
+   .tiny is the one fault: a 10 by 10 px target. WCAG 2.5.8 (axe rule target-size) passes a lone undersized target, so .wide sits flush against it
+   at a size that is itself large enough; the 24 px circle of .tiny then reaches .wide and the rule reports .tiny only. */
+.row {
+  display: flex;
+  align-items: flex-start;
+}
+
+.tiny,
+.wide {
+  box-sizing: border-box;
+  margin: 0;
+  border: 1px solid #000;
+  background: #fff;
+  color: #000;
+}
+
+.tiny {
+  width: 10px;
+  height: 10px;
+  padding: 0;
+}
+
+.wide {
+  width: 64px;
+  height: 44px;
+}

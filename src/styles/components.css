@@ -259,6 +259,8 @@ footer a {
   margin: 0;
   padding: 14px;
   overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--ink);
   font-size: 14px;
   line-height: 1.7;
@@ -303,12 +305,5 @@ footer a {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
-  }
-}
-
-@media (max-width: 720px) {
-  .cmd {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
 }
