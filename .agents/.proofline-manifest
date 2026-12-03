@@ -1,5 +1,5 @@
 # proofline manifest: sha256 and path of every installed file (used by `proofline upgrade`)
-# version: 0.0.240
+# version: 0.0.242
 # state_format: 1
 # profile: balanced
 # runtimes: claude codex
@@ -161,7 +161,7 @@ fd11d12ecf9f659bb71c1deb63f8353a248d03c21a08d0cb6d1591f90a4b23e3  .agents/script
 cd70ea7d39cfd06d3557f184a5ced3593e3a6c361ddef3f784bac9ec4560cb7f  .agents/scripts/core/platform.mjs
 c76d4963ce7934893833805f819ae755ee80114a2fb8632821ecd6f619c5316f  .agents/scripts/core/probes.mjs
 bab030a3c1be58736b071952a5a25d7e545076028781e4e9a0fc2d33e4a6ab4a  .agents/scripts/core/proc.mjs
-fa3e076bd685d81c5b55f2bb4eee06b8cf424927a65592b865f787f571886fd9  .agents/scripts/core/proflinecli.mjs
+e0dc18c1651a938ed8fb0c55b084df45622ffd94f90fd6059f9f916229989f8e  .agents/scripts/core/proflinecli.mjs
 34abcd9b062ee3651b36734e1a3a1445fadf59f719c8b3f9c155be0c1613cf37  .agents/scripts/core/qacorrect.mjs
 ec909caa99530fabbb27d0e0e46d6b43ff87e3e0fbd8e8ec0a1d4de4e58237db  .agents/scripts/core/qarebind.mjs
 dd3498399b50861f13a2fab5260a63048e5d7bae2229cca96d6efd481da6173f  .agents/scripts/core/questions.mjs
@@ -213,14 +213,14 @@ db7c7061fddb108a14d91586177cf3d5f61f0c86854f3dc14a6eb1ec6df4d97d  .agents/script
 cf1fb74c88850458d09e486a771267d38b3735a5e3faf129c1cae7f6c28c0764  .agents/scripts/core/worktree.mjs
 a2f1760102db9d2910e735698173b9b76fb56a58ea7f0a6011e38e8514754d20  .agents/scripts/dispatch.sh
 38fab61bdb47d016b2a69ea57c247819f6deefe33940c799b3a3e7276920b51c  .agents/scripts/proofline-core.mjs
-d64f43c1baee8192736b71b9a99767a38adada2d0a63554ef44707852f6d8578  .agents/skills/api-design/SKILL.md
+f8ac3976426c753c6006c9b05c22ae39e4d561e9384cdc76b6ce22a91eb8af01  .agents/skills/api-design/SKILL.md
 cfb3f9e751dda51b897a6fa42e264622832c9935ced7bd11e80bd49dbc58512a  .agents/skills/api-design/agents/openai.yaml
 d2835c3f63d3f8858e006b1cf6585a82e9a2dcb630e9fcdf529f726d45f91179  .agents/skills/api-design/assets/API.template.md
 5b80ac0b59c31c2dfc8fc279b192ca9910041dce6f6e711896c422e8947f1356  .agents/skills/api-design/assets/ledger-template.md
 2a49e8ce092ed5b1efc746315545a98f1bacf3b279ded102feac3ab2a5b728e9  .agents/skills/api-design/references/METHOD.md
 05570956bbf41b3fd8d7fa66e3985842c12797aa7d8e129a84c3c1f26c5c754f  .agents/skills/api-design/schema/api.schema.json
 92ad94c45a42025cddd772a56a6704ed266832fdbe249d9e8dd1565425c60573  .agents/skills/api-design/scripts/validate-api.mjs
-fc4e37b05f1b496e42d0ee091da0fa5eb211260f2c49c6713e0d49ab64a0af75  .agents/skills/concurrency-proof/SKILL.md
+20a55b75125433128cbdb7a4f81512aaf2ae5a9b409fda6a1327bd841dd13900  .agents/skills/concurrency-proof/SKILL.md
 5745ec68a0285772321d5dcd518643947a86c80b5951eee8f18bf9f513fe83b5  .agents/skills/concurrency-proof/agents/openai.yaml
 8e5b25a801a4cad9eb7078bb328a647c43e2b4f9f0e15192f878f2c070bc236a  .agents/skills/concurrency-proof/assets/ledger-template.md
 e7788a9069fc211a3fa80ae1fb6e4c686d1bbe1dbdc9b49b4c6b4d7be8a244b3  .agents/skills/concurrency-proof/references/INTERLEAVING.md
@@ -231,7 +231,7 @@ e6b1c2b9859676fc229e0229f395747412444ec79a5e68fd645bc2f2df316b33  .agents/skills
 45f482d35e34602b5351e1095dad4468d0452f0de83cb29bf2c3a7162bbd4a00  .agents/skills/concurrency-proof/scripts/find-shared-state.mjs
 2a3cccc88fb701f80d2a4a922fd822817d75d58e092704ae07775cef9dc51dba  .agents/skills/concurrency-proof/scripts/validate-concurrency.mjs
 40e8cf8f8e353028fadb42037a0aa60b509489ab3e865b4697d310a9fe78c30d  .agents/skills/concurrency-proof/scripts/winprog.mjs
-cdfd51043d1996e69a1c2034cd260c793d798fc0ce42d102747a7fd3a50bd7c1  .agents/skills/contract-proof/SKILL.md
+b751941c97f2dda79ba8c4a5033f223a139549ae314b7d50ad39fb3e094bb2f5  .agents/skills/contract-proof/SKILL.md
 ffd398540114e1ba51cc024274c6568ad0802d19637cabadcf865af688263434  .agents/skills/contract-proof/agents/openai.yaml
 b5605ddb7d0de8e8daf822a436f162f85278a65b9aeb714b86d4e1f216804a94  .agents/skills/contract-proof/assets/REPORT.template.md
 1e6ef4bfdbd127c35b65d69eed2dc5c9f627ddb77e7e81bb83bb678e585fe2ff  .agents/skills/contract-proof/assets/ledger-template.md
@@ -240,7 +240,7 @@ b5605ddb7d0de8e8daf822a436f162f85278a65b9aeb714b86d4e1f216804a94  .agents/skills
 16d85a4e67fe75f29a67ae7d90e8842d8086efd64e6569b93909e4f7e33d2732  .agents/skills/contract-proof/scripts/diff-contract.mjs
 8dde99994a32dea38d44ff20ae624f45a93c8d8471e63db5277ad9d4fd9df9be  .agents/skills/contract-proof/scripts/validate-contract.mjs
 40e8cf8f8e353028fadb42037a0aa60b509489ab3e865b4697d310a9fe78c30d  .agents/skills/contract-proof/scripts/winprog.mjs
-88630171ed35ba7767647c1ffc5c3919e9574fd04def7cdb32c3f17950e3d76b  .agents/skills/data-design/SKILL.md
+0feed5e850cbad5bf1ad1a4bcaaa230d11cc40b95dc2a60cf66267b1000efef0  .agents/skills/data-design/SKILL.md
 71aa9a5e153793a152175a83f72aa0bb2e7f74344a2473bb358e6f03b3ec345f  .agents/skills/data-design/agents/openai.yaml
 fb14fbd65277d7fef89b2a90c909f5b2941bdfd5db2a3e925d4fb6359be2a127  .agents/skills/data-design/assets/DATA.template.md
 7b5e8edda4bad58f9dc579982cc776473f5d6df6798785f190846096a8b23176  .agents/skills/data-design/assets/DATA_MODEL.template.md
@@ -255,14 +255,14 @@ dc1572219535e8d1e81735f02cd73d36271e1832e9aa4f5485fd28c16ff6d665  .agents/skills
 198d209a2a90c3f310400d82b935382d456c2340c2c725eb4070ae491ec62c6b  .agents/skills/data-design/scripts/migration-check.mjs
 0b5b3975d0d63b94b06d43285bcc86fdaf38ed0424606888a1efe6da9ddc00fd  .agents/skills/data-design/scripts/validate-data.mjs
 4ee17f528af107df0beabd9eec3910168ec4c00874bc25906176c67b257bf2ae  .agents/skills/data-design/scripts/validate-migration.mjs
-a3d5fab33dd6715f820f9eb4deb02e29fb22ca57862827c898234e7c44d5ee7d  .agents/skills/debug-proof/SKILL.md
+ebb31b893d8a7c98e818e168deedbea575719003b084f2b1e4bd97fd01f27696  .agents/skills/debug-proof/SKILL.md
 350504cd35447cd662dc6074661893f32d08d53495b78cc2cccbf82d33c7789f  .agents/skills/debug-proof/agents/openai.yaml
 6561b7a714198adffe62f1aa82f174c69cc1c5521154165a3be7f7d5a93853c3  .agents/skills/debug-proof/assets/ledger-template.md
 acb30816f633ee59889f5fbfe20a59230d88d31f5084c419bfe42cf7e0324e8e  .agents/skills/debug-proof/references/BISECT.md
 d1cf3a4aef58d2119272b3ec8be9d41f69fa28fd0071feb8e18a728d8ab3f6f9  .agents/skills/debug-proof/references/METHOD.md
 f1114a1350f4707e96385178932ba8ae6e7bfc471450daecf1040d0e8d3428d2  .agents/skills/debug-proof/schema/debug.schema.json
 eae6978c02c3176565dd247a32ae7f0da5147e0debc5e9466dceb27a681a967b  .agents/skills/debug-proof/scripts/validate-debug.mjs
-5c546a10e418ceae9382adbede79021b38a6951eb3a372aed80ca3ab548c6387  .agents/skills/design-sync/SKILL.md
+29f1a8b49de4596315d2dec5ef359c3ae867b07941d44d6c33148181c0d8b06e  .agents/skills/design-sync/SKILL.md
 fe80afdac492f218eb8e41018fe209eafc0fffde4c4c51e35531ebae313b6740  .agents/skills/design-sync/agents/openai.yaml
 b5738ea6620e5f6ed24970cbd8195902019b98c9fd0b7ceead88ec2188911e5e  .agents/skills/design-sync/assets/SYNC.template.md
 86ead00d60a177e2d55019eb3a9ed325298d4dc24815de9dae61cfb3e63b1b7c  .agents/skills/design-sync/assets/ledger-template.md
@@ -273,13 +273,13 @@ d8f64b1397ff021906b5e293a714fac4f5520a26d3e4fa255aadf55f206fc3b9  .agents/skills
 abbaa8c51052a5a3f561262a8314aeea629b97769cd22c7108030c7bafe7efb1  .agents/skills/design-sync/scripts/design-sync.mjs
 42eb6a75f2c35664f68729809b518a0b050172c8d7a971774722bd315277ef01  .agents/skills/design-sync/scripts/ecosystems.mjs
 644a2521e0b59ee9418c1192124b7fbf4c88441aac6f00a258d18ae3ad533a97  .agents/skills/design-sync/scripts/validate-sync.mjs
-828dddd82ef326d1d59a4e61ede4c02fd5a20b4778ecaed3741eadadeb82480d  .agents/skills/docs-writer/SKILL.md
+2d79f86df5787a021ef2724974084c670b2a279e9b6a88fe8b6cae4a92480556  .agents/skills/docs-writer/SKILL.md
 f3f8849a305ccb144a352bd07101057062e36bb390d541e84428d6cf5b650e66  .agents/skills/docs-writer/agents/openai.yaml
 43b7bd8ecba3900d696a297ac6004e40beebde5ce6320c60a28743c660d01537  .agents/skills/docs-writer/references/EVIDENCE.md
 d7c537290e56bb2348838bf6d41ef7a5d7539fd1406ba35df9fae524e4c7e691  .agents/skills/docs-writer/references/WRITING.md
 37880b952f37e11f924df0408612f391d2f5fb4e354be5885bd90aff9a438e78  .agents/skills/docs-writer/scripts/check-docs.mjs
 eca52549d41984c10230d494f274be6a95b5e754440839a4a9bfcce89da2fdbd  .agents/skills/docs-writer/scripts/check-writing.mjs
-5f169d19c088886c77d524ad854a4ee23f96557e0b2ddc65a8c5ba9e19b25cfa  .agents/skills/evidence-map/SKILL.md
+727502505976df29527872fa1e4a73fe60235f3c219686f1786b9afb9cc24ce4  .agents/skills/evidence-map/SKILL.md
 8b0a56eb9de07d235db4f01dcb9438277c687a7d42246eacf539e4432f8e3264  .agents/skills/evidence-map/agents/openai.yaml
 c82fcf8374021b96c0a087814cab61629979a2aec0c5b881eea91d734b8342ff  .agents/skills/evidence-map/assets/EVIDENCE.template.md
 11e2adb03e3a917f28ab8c1f8ff7b211dae678f28e8eb210a3e88a7621396602  .agents/skills/evidence-map/assets/explorer-evidence.template.md
@@ -293,11 +293,11 @@ bb83bc32df394a8ba732ab3469e56e4136f57d3fb44b237268b6e4eb70958ccf  .agents/skills
 552af5e4a59c34bb4e71058e6f1a54726e9e9421f91814eb3d32b754f1fbeafa  .agents/skills/evidence-map/scripts/validate-impact.mjs
 8334f107fe4d5742a19d5161f58f6fb5881b30116bad5e8724747dbb34f6253a  .agents/skills/evidence-map/scripts/verify-claims.mjs
 40e8cf8f8e353028fadb42037a0aa60b509489ab3e865b4697d310a9fe78c30d  .agents/skills/evidence-map/scripts/winprog.mjs
-955c0d492cf1287096a8039796fa7456acdd1e0bc5b661565a967f098346d113  .agents/skills/explain-html/SKILL.md
+c88bb2484f08714499f881223516d9b4f9002cabbf1db930c31c099d6ffbbd2c  .agents/skills/explain-html/SKILL.md
 697a6c89d4cc270fd038ba04fa722c7c0cbee09118142114513009978d4bb479  .agents/skills/explain-html/agents/openai.yaml
 d7c537290e56bb2348838bf6d41ef7a5d7539fd1406ba35df9fae524e4c7e691  .agents/skills/explain-html/references/WRITING.md
 9efa65215c770eb9eb98d9e84466e182deecfa3f786a3af54903026c8917f898  .agents/skills/explain-html/scripts/check-html.mjs
-9ae9cf76c9183911b4d7b8accdb52e96c6acdbe3b021e5523c93e108628aeb77  .agents/skills/exploit-proof/SKILL.md
+0f74d450e8715bf146f1d055cc97e7697f28121f88ded4b37b15dea87cecdce5  .agents/skills/exploit-proof/SKILL.md
 0b226558668aa814d3ec8247e3af2e37e8b4e6a8671baf6754cd08fe606d8601  .agents/skills/exploit-proof/agents/openai.yaml
 0b04b3175f9668458a97ae448cdb4976ce780ce4284ffaf11edef777fda02b19  .agents/skills/exploit-proof/assets/REPORT.template.md
 8aaf1ecfe71aa68ffdfb439123da9736c91e3fad75ac694deabc8b80cd1ba8ff  .agents/skills/exploit-proof/assets/ledger-template.md
@@ -311,12 +311,12 @@ d99b22496140c763d42955698d756218e38eb132ff23a54c43390140ad67c1b6  .agents/skills
 9a642a0100d7f0a8e738ffd2a45522933b7b19176eec82b86c3a48a9a33adc44  .agents/skills/exploit-proof/references/ecosystems.json
 6232029fda396bc0ee7a3de5aad70ea7dfbc30e1522dabc83881a27e5b803fae  .agents/skills/exploit-proof/schema/dependencies.schema.json
 c8b6a64332e1752375761b7bf74bcb82d88bcf1853f0a80dd8b9d9b4f9734e35  .agents/skills/exploit-proof/schema/findings.schema.json
-7f3b81b2d31e82f22fb17d4d44baec4e9662ae72e0334a643f8bd495a60385be  .agents/skills/exploit-proof/scripts/diff-manifests.mjs
+642c3f9dc2e57bbc5c8c614420deb014102e47fa4b49a0489c3765dbc59746d5  .agents/skills/exploit-proof/scripts/diff-manifests.mjs
 42eb6a75f2c35664f68729809b518a0b050172c8d7a971774722bd315277ef01  .agents/skills/exploit-proof/scripts/ecosystems.mjs
 30c0153d4b343f8bea8ffd935710acdddfe63cdf793d6873b275b4657cfb8541  .agents/skills/exploit-proof/scripts/validate-dependencies.mjs
 fdeb1566b0859e089126c4e3023280f1d801407d6f83870e2ef97dd78aeba68f  .agents/skills/exploit-proof/scripts/validate-findings.mjs
 40e8cf8f8e353028fadb42037a0aa60b509489ab3e865b4697d310a9fe78c30d  .agents/skills/exploit-proof/scripts/winprog.mjs
-2858fe1fbeddb1f7c52f701372d8262bfa4e993c49f0c22e8b6ab2a1d745ef0f  .agents/skills/intent-grill/SKILL.md
+1c05eecaca008195ffff560d17fa165e1adf4d97f4939326cea819535f6a47f9  .agents/skills/intent-grill/SKILL.md
 c4260e0d438cbce23efcf5a87e9152596bc39d982fbd43f33ede7770eff15543  .agents/skills/intent-grill/agents/openai.yaml
 631401b5eaea33bd21bded53ec68a3bf5de0fe856d3d5e15cbae90202e821f01  .agents/skills/intent-grill/assets/INTENT.template.md
 3789680989ef4f875da4dc2623927b9e22224c09c71ef856b991e448af89e42e  .agents/skills/intent-grill/references/INTENT-FORMAT.md
@@ -324,12 +324,12 @@ c4260e0d438cbce23efcf5a87e9152596bc39d982fbd43f33ede7770eff15543  .agents/skills
 c61c56f3d5fcec46d3ac13855d6e3223f145d66588d60fbd92ba956e2abdd363  .agents/skills/intent-grill/references/TREE.md
 0c073f4ae0258572351ae3296dffe6664758c7dbdf03767d927de9589b9a6a40  .agents/skills/intent-grill/schema/intent.schema.json
 04254446327161719b23112a3ea76715a581a31d24ed0973eff5aa9cd3e4e2de  .agents/skills/intent-grill/scripts/validate-intent.mjs
-7db92c9e2272e0db106d74ef2f237bb1f018557e895c21f2eee9d8a44263f71e  .agents/skills/llm-wiki/SKILL.md
+e51773b747b98c3471445f9b857fc89cafbd28489de54a691b8a39ab0ecc0f9e  .agents/skills/llm-wiki/SKILL.md
 262b531596ab96a959608ac9c8254b54c12bbae506b0b4fa90ebfe7d60af56a3  .agents/skills/llm-wiki/agents/openai.yaml
 787aaaef6d6629728bc4171b1493fdebf249e196e658dd8ae794b94842d0708a  .agents/skills/llm-wiki/assets/CLAUDE.template.md
 27775d24c2b47620d438d155ce28fb597d94259ca629da0ccb51cd8ac57c7015  .agents/skills/llm-wiki/assets/KNOWLEDGE-PIPELINE.template.md
 2d615a5160b512ed54313bdbe3536e263f3ea3f86a9dc81fb8b6abed97ebd085  .agents/skills/llm-wiki/scripts/validate-wiki.mjs
-6ca69f752394d684f64cd9192d7a30448adefd7ddc438d9fc92d126f2183439a  .agents/skills/performance-proof/SKILL.md
+7a6cee0ee1744c7549c40f433151d23547a6235224a6f1cf32da1933eb4a0f42  .agents/skills/performance-proof/SKILL.md
 14ec4d579dd197b2447a6c3b3c6cf78353836ed40c0a94b3c3b080dc60084bb4  .agents/skills/performance-proof/agents/openai.yaml
 040ea55f6fa9799750aaabd55b9e5debe6705f5fb29133a36d572b81214ac045  .agents/skills/performance-proof/assets/ledger-template.md
 72341d4ea4b1c488238f11ff2c1bcbd0b38774b6c8447945a147f958a80a6e18  .agents/skills/performance-proof/references/DECISION.md
@@ -342,14 +342,14 @@ d265b78b110b937a652daf737c94466697215504bbbb1a9ead82eb0df2f1076c  .agents/skills
 f9a00279e199a18a3d2ade011ea005708c6f3349d73debac5fe1370d3c11c79b  .agents/skills/performance-proof/scripts/run-bench.mjs
 9d80bcab64c3a664b383fdf795548b762b0404bacc802450c010b54a1c56edea  .agents/skills/performance-proof/scripts/validate-performance.mjs
 40e8cf8f8e353028fadb42037a0aa60b509489ab3e865b4697d310a9fe78c30d  .agents/skills/performance-proof/scripts/winprog.mjs
-d2faf4d8b49ccc3c9c6957906dea9b9689c7d7e1e4e0a0ca1461abc4b5881f5a  .agents/skills/plan-contract/SKILL.md
+aa7b5319411bc99f0f3eae0af3afae35637668755c417d34bd7c4049b086a833  .agents/skills/plan-contract/SKILL.md
 faaa4ef9b48e4c11a264173562b46752e3eea59034e359b4ae5465dfa1ef4127  .agents/skills/plan-contract/agents/openai.yaml
 ee9883aed23c7fb2f5a5903b4de7372751e166727b3689a33be287fb8d329d47  .agents/skills/plan-contract/assets/PLAN.template.md
 180253eb77e13d39987dca96111855676d0aa3f0b30e672a1cf2a4264ce962f0  .agents/skills/plan-contract/references/SCOPE.md
 19aeb44f2b33024f5b58a45d3e525c9dfa19f7b3aaa03de256ae8148bcfc3225  .agents/skills/plan-contract/references/SECTIONS.md
 95168e0df64915bfcf89d2af7cb19dbd8905a83855193e32ce42b4ac65ce3375  .agents/skills/plan-contract/schema/plan.schema.json
 e2de4e2bd2058f52c0f42e457d31f601eaae3c033975b537ac3cd17da7f03e65  .agents/skills/plan-contract/scripts/validate-plan.mjs
-7a455f566b49147cdfc5ac5049e06d2051cdfdb50bc11ba51e07b41d21a70420  .agents/skills/product-assess/SKILL.md
+38aefce1c97d074c1d3b0b7eb591f471880f4a14ce83dcd3000c482980c64514  .agents/skills/product-assess/SKILL.md
 bc7a92081eec426dce6fa03a4af9eb925d644c40f88a66bc1787483d558361d0  .agents/skills/product-assess/agents/openai.yaml
 d3351b0bbf1fca2ca56393e22fc797d6573bc33a4c93c872f24d891e314c57fe  .agents/skills/product-assess/assets/ASSUMPTIONS.template.md
 3a94bfa20b33c8d08147da495be8f9379c8d390b1420717fd2423b72af0b2ca2  .agents/skills/product-assess/assets/DECISION.template.md
@@ -368,7 +368,7 @@ ca1530618ad267ce8343005b8be3c719f775be3b4bc054b34883bde7e63ed876  .agents/skills
 5f8470795dda40a64cceaf0eb0201bf7d07cf264ebd278a1554bbe304fba09d5  .agents/skills/product-assess/scripts/lib.mjs
 0da17751ab644b003d95b28c08da18e907bf3ea32cfd8942cea5802821d5b31b  .agents/skills/product-assess/scripts/validate-product-claims.mjs
 40e8cf8f8e353028fadb42037a0aa60b509489ab3e865b4697d310a9fe78c30d  .agents/skills/product-assess/scripts/winprog.mjs
-d468e29af10834d8759eef09b9ba6e1afb79cc23679919bbf71b94021bdd04c7  .agents/skills/product-discovery/SKILL.md
+74a220d2d704142864e1db82686d36c3438165717033ea1de0390e2fd67dc4e5  .agents/skills/product-discovery/SKILL.md
 f67065df3fdbf431e9b4142e9235bd1cd7bf3dc86b56f758199aada36d3be5b9  .agents/skills/product-discovery/agents/openai.yaml
 600b5e3f8332761f7f57368cb0e4d1c15c9a2f803b6cba86e00e0aeaa28d683f  .agents/skills/product-discovery/assets/COMPETITORS.template.md
 1a4ce1748005b73b1d39c96890be56e536b39845482b0d4ed963bc3fe9f04553  .agents/skills/product-discovery/assets/FRAME.template.md
@@ -389,7 +389,7 @@ a170c369ead4e12d78493535665c16a7990d1bdd30f98dab0ac40699fb4fa338  .agents/skills
 32d32620e1a6fcd3a98922b6487d1cb5f61802fa87aac964090886b201c4c261  .agents/skills/product-discovery/scripts/lib.mjs
 0da17751ab644b003d95b28c08da18e907bf3ea32cfd8942cea5802821d5b31b  .agents/skills/product-discovery/scripts/validate-product-claims.mjs
 40e8cf8f8e353028fadb42037a0aa60b509489ab3e865b4697d310a9fe78c30d  .agents/skills/product-discovery/scripts/winprog.mjs
-2b8b73b0991426fc598e8bb33b6b3aa14059e9d10d951414d29fe5957fb39fde  .agents/skills/product-spec/SKILL.md
+aac32fc370e3ebed6f93177684582f14a537c0a7cb43f328960154c261884d6c  .agents/skills/product-spec/SKILL.md
 d811a547cbc61ec0f70f7436243c2d3d44b559643781d5dc056307ee63941b94  .agents/skills/product-spec/agents/openai.yaml
 a2cb76b352f6bb31154c1a988a1290565a4ead354ac76891a93a93c16e79c595  .agents/skills/product-spec/assets/PRD.template.md
 b90118f7f3c790f1504c8e04e5918439d0e111c3a8c7578fdc2f9aaef59bed54  .agents/skills/product-spec/assets/REVIEW.template.md
@@ -408,7 +408,7 @@ eca52549d41984c10230d494f274be6a95b5e754440839a4a9bfcce89da2fdbd  .agents/skills
 221bc4c6b145a66da89dad2bf7e8a47f6c9e850475d01eb3be953fd5ae221897  .agents/skills/product-spec/scripts/trace.mjs
 0da17751ab644b003d95b28c08da18e907bf3ea32cfd8942cea5802821d5b31b  .agents/skills/product-spec/scripts/validate-product-claims.mjs
 40e8cf8f8e353028fadb42037a0aa60b509489ab3e865b4697d310a9fe78c30d  .agents/skills/product-spec/scripts/winprog.mjs
-6df4b76aeaa0dee3a3772c95e7024ac41cc0412ce9b48620b8f295af299d3d38  .agents/skills/proof-review/SKILL.md
+33462b538776a192ecfd4c8606fa828575e831e6f5f2aed2bdfc8fa4755fff19  .agents/skills/proof-review/SKILL.md
 33887597b1e6150f9f5bbbcbfb72c3386e49ceaef3a5c748db1c0f1060e15fe4  .agents/skills/proof-review/agents/openai.yaml
 b697de4ea50a5f5eec345f37760a1ad6fd190854e16b9020337397917f54dd3e  .agents/skills/proof-review/assets/ledger-template.md
 74d4eec3741acfc8eb373407389e737411ccdee104d4d319193ae692886a60e1  .agents/skills/proof-review/references/BUGS.md
@@ -416,16 +416,16 @@ b697de4ea50a5f5eec345f37760a1ad6fd190854e16b9020337397917f54dd3e  .agents/skills
 9dab14f00273d7e969cf5afabccb992c568b7e226ba7ac864a5cd582e458a6d7  .agents/skills/proof-review/references/INTENT.md
 c9ea65a0a80078afa260cebcda5c4316293034a5d5f72689e452a75785ba0890  .agents/skills/proof-review/references/PLAN-CHECK.md
 c4b99f6655e5997307562f960280d6f9069bcc698f159b8073ed0ea702bb075c  .agents/skills/proof-review/references/PROBE.md
-a76b56885f59a699a41d9aff76e41c8c0944712d51b2f3accf2e2f92c67d78e1  .agents/skills/proof-review/references/REPORTING.md
+56f6332df5b2c3d04abb97e4f57b167512c307bf093ba2a546ffd5fecba2344a  .agents/skills/proof-review/references/REPORTING.md
 000cb13f5bb5e881637dfe4c03f6bf2e6bcb1c697215047a245c8fb9c0a769b7  .agents/skills/proof-review/references/RULES.md
 278b3be5380550a753f55a1fc2c0c0e54de6c07d9d4a53c59735c8b75fbe9a91  .agents/skills/proof-review/references/TARGET.md
 12932e2d53910dd023f5b47bd56b43c74c78c89d03236251bfc98f3706bff794  .agents/skills/proof-review/schema/findings.schema.json
-2c7048c4fffe0d1325615ad6bd91e6ea9354f891068748e824719baebd59b6ca  .agents/skills/proof-review/scripts/check-config.mjs
+0bc8c30fe1c9aac8247027676c4be8cfc354b4da003a47c419e6e5d05c27d691  .agents/skills/proof-review/scripts/check-config.mjs
 647bdca97ad7233f9d3c1eeb497c59161ff1ee4c961bab1c75924eb1e5c01ce6  .agents/skills/proof-review/scripts/gate.mjs
 883f5648ed680f2993bfacf23e07aed4aaedd709b09f057321d4c1cd539529c7  .agents/skills/proof-review/scripts/validate-config.mjs
 2a6fbced8f6be75e1e798fe238cf639a78f15c71d617b27a3cbee3d03c9f83d0  .agents/skills/proof-review/scripts/validate-findings.mjs
 40e8cf8f8e353028fadb42037a0aa60b509489ab3e865b4697d310a9fe78c30d  .agents/skills/proof-review/scripts/winprog.mjs
-5764e48491ba792ac87a25c01a99af80b023b3d565a2fbf5b2213e0925d12c35  .agents/skills/proofline-lead/SKILL.md
+88a876f4a90b4624289e997ebc32748b9bee523aae436e66804ac0aa072bb73f  .agents/skills/proofline-lead/SKILL.md
 59b6cdd61c99f5c18e6cc178780bf2247c668a7985cf0c2ee5559c6641bdedae  .agents/skills/proofline-lead/agents/openai.yaml
 a9774ea0778d397951c7568ea287e2cc166682663358a48717bb78446de58d65  .agents/skills/proofline-lead/assets/COMPLETION_REPORT.md
 8a6882f472616d468fe057424113247b7b972f51e4d760377465145528b099d0  .agents/skills/proofline-lead/references/DELIVERY.md
@@ -437,8 +437,8 @@ d1af8b7b1e839170e92cb35c2cde9e3f78c8aee89d965bf71db76f3ea8a956ea  .agents/skills
 f4cb5ed0055b98671a72c309902ecf3fedd9d19ac6ac49575f64edb08eccbdc2  .agents/skills/proofline-lead/references/REPORT.md
 98c4055c0372017e2cbc35651dd17b4d8563c7fc9dbb08f06ed43c3b75676198  .agents/skills/proofline-lead/schema/result-summary.schema.json
 fb566910f6915cd21aa6322702bdf44919e0da6eba1df62e5a411b11e5c174ef  .agents/skills/proofline-lead/scripts/check-result.mjs
-80ad46f1209816645f76d294a478bf850ae628db73afd29874a974f8dfd8b6b5  .agents/skills/proofline/SKILL.md
-4c197caa6ec7035a637572e5d2f28da23aae06ba4e3c8a505c3725c214ec84a1  .agents/skills/qa-plan/SKILL.md
+ae43cd5f1a47eb6a8948b7279b9c49699094e76ce16a366cd8e6e80ca7b6f760  .agents/skills/proofline/SKILL.md
+a66bdb790c69b5d6cb57c3703e147599fa0e6f9550f11f0b48a2ee3ac83597d9  .agents/skills/qa-plan/SKILL.md
 727a03fbff981035892376ddd6eac00d2015aa069fe2f46a4b4fe5adf631d208  .agents/skills/qa-plan/agents/openai.yaml
 c7995571eb391304974a73aa49f1d212ea1f489487aff6c8a41b816dc4975ca7  .agents/skills/qa-plan/assets/QA_PLAN.template.md
 c587ac7c0e99b8f385af2305aa6f31875b040c08a5f30e2b9ac18c3b7be5f6e6  .agents/skills/qa-plan/assets/QA_REPORT.template.md
@@ -447,7 +447,7 @@ c587ac7c0e99b8f385af2305aa6f31875b040c08a5f30e2b9ac18c3b7be5f6e6  .agents/skills
 279c3d1af19a9186a61954696ec4c64924a8f9ced5f5877242f230cd71aa755c  .agents/skills/qa-plan/references/SCENARIOS.md
 6541baf6f193d77e111be30d80ed0a6c18c6dc6e66ac90d0d337fd40d07b5a38  .agents/skills/qa-plan/schema/qa-validation.schema.json
 59967b85e6b4d38415a642486c0485efa0c4fb55402d39eb11e3d76b53e0d06c  .agents/skills/qa-plan/scripts/validate-qa.mjs
-f88387639ee5c399d933a2484b23c1f3236442c6ce2d7b2cee51fc6e26e2b65a  .agents/skills/system-design/SKILL.md
+9218e6aa91faa09bcf9711fa8622784b5cef69e790d70cf529fe4a15058cd969  .agents/skills/system-design/SKILL.md
 45f9072d4ff1c4ac04875360cb3e0500093d90b7ff7df76b6396cd8b08dde920  .agents/skills/system-design/agents/openai.yaml
 d089f9a742f0bf1490f0db7b47742904ac115af288424253ebb337c6900fa1f8  .agents/skills/system-design/assets/ARCHITECTURE.template.md
 6517acaf7cc52b1f903bffbb8e2c0926b1e1455e8776502501e5fe68432d7c1d  .agents/skills/system-design/assets/ledger-template.md
@@ -455,7 +455,7 @@ d089f9a742f0bf1490f0db7b47742904ac115af288424253ebb337c6900fa1f8  .agents/skills
 2e9d5d2f979bfa494198f1cfb9d88a92468450cb7d6030ad5244327a550c0aee  .agents/skills/system-design/references/METHOD.md
 65f8f9966aa1731945b85057f3e3c00101062bf179906edca00ea6d34ce3031e  .agents/skills/system-design/schema/architecture.schema.json
 4cc92b36a220ce863171001a5efc96d8fddd051a2b67a108923992d3c4334880  .agents/skills/system-design/scripts/validate-architecture.mjs
-f29796ed02a581bbd7c7ce4cd377bcbb00c016cfeac275f7b6cb0cabca31bffd  .agents/skills/task-author/SKILL.md
+964cea6f6c40a788413d4538e268ef95ba32f0b784e811ffa8e5b77f57093f20  .agents/skills/task-author/SKILL.md
 d721f9b9e5f41bc3f157fb06963c19d0d2eb25e9947cf0c6605ffd180ca1829a  .agents/skills/task-author/agents/openai.yaml
 dd629db5f614bcd87c3222d4b530cd397760e1053a4c4e942dfac399c42326b9  .agents/skills/task-author/assets/ledger-template.md
 82c565f79bef40c2c263c7273afcf80d1978025887b5567e2bd674d3657cd77f  .agents/skills/task-author/assets/templates/github.md
@@ -470,7 +470,7 @@ cd8b1a0d5b9988229180ac90710592b501fa632a99e3bce9bd22b2835e373e6e  .agents/skills
 fac54ca83b4dd2be3753dae0acf3aaa4e27fe2c8ed6c51a87920d720e4d05aee  .agents/skills/task-author/schema/task-validation.schema.json
 d1e790dc7eac4a5465d5e4cfd9cf71e53cca1ce5a7a5dc634eea453641870428  .agents/skills/task-author/scripts/link-origin.mjs
 8c1398a184ad9eb0e826db7672dc63f7017a9b8ed9bac93aa6ceb8e19cf4a0bb  .agents/skills/task-author/scripts/validate-task.mjs
-5a1fbde82c243a3a6b9abeb887a7a274e8e922a45df76b0eb8d865b50e7c1135  .agents/skills/tdd-proof/SKILL.md
+641057d087da53b8e6ff51f744f739985e6479e1815f28072d02c2cb9405c57e  .agents/skills/tdd-proof/SKILL.md
 01ae8a85a047ff510386a6f82d9f770b5710c445351df35d51f6c8af18ec9085  .agents/skills/tdd-proof/agents/openai.yaml
 315375115e72f86f7c91cdc822e825bbe1e50595f90fb6eaf275f84cceacc77f  .agents/skills/tdd-proof/assets/ledger-template.md
 d6b5455676073f5876af9454b8f9db7f2a82bd52f3eebdfb24585afbbb397202  .agents/skills/tdd-proof/references/FAST.md
@@ -481,7 +481,7 @@ d6b5455676073f5876af9454b8f9db7f2a82bd52f3eebdfb24585afbbb397202  .agents/skills
 632e307f626131175015d5f793a52d2d320255ab68f69ee215307ebfc3908a3f  .agents/skills/tdd-proof/scripts/classify-red.mjs
 42eb6a75f2c35664f68729809b518a0b050172c8d7a971774722bd315277ef01  .agents/skills/tdd-proof/scripts/ecosystems.mjs
 8155c723ef2971171d1af8833b41cafeb15bb1d562fe5db204f3d778c216b0fb  .agents/skills/tdd-proof/scripts/validate-tdd.mjs
-93d848f8a7d8c6b153aec020932cdb32e0085e947d8ac3ea6d3de00dc2c3e4a3  .agents/skills/test-trust/SKILL.md
+05332fbebaf05890c09226e3d3674667b644104bb71af0642d69819fd766a9d9  .agents/skills/test-trust/SKILL.md
 7599e763bf6f2400d2301b8483e80b287ff013288122d8a3a85d2486a1948cb2  .agents/skills/test-trust/agents/openai.yaml
 9909fcb7faba57599358d4bf3ce69bdd77a5ef29455d318ff55bb07e9894187a  .agents/skills/test-trust/assets/ledger-template.md
 d4ed75078348d2b7aaebe52da36013fbe45d4ad18e42b57cc8ccc13d03c315d7  .agents/skills/test-trust/references/DIFF.md
@@ -494,7 +494,7 @@ bdf51e07d107a2a09c9cc44c4f273bccf21487a333afc86e2a840dca84be1bac  .agents/skills
 cc1c4b62f15c19679167fae67c79004b0a92dfeeb47a5cc3ff692a43805d31ad  .agents/skills/test-trust/schema/findings.schema.json
 09e5aad03fa61becfe0c00b66cade9847921a2f083307b36b49f32bf8a253c7c  .agents/skills/test-trust/scripts/gate.mjs
 d1ffed5e4f12ec6a4dc89c2cd4d3df79fda5c875e80eeff93fee243b489937d1  .agents/skills/test-trust/scripts/validate-findings.mjs
-32f24c8414659d0380c8d200ed149feb39ea7d4dae3a4dd80c21b0e53ba213d7  .agents/skills/ui-design/SKILL.md
+48f4923fcda4737bf93fc5f4778ce866fe4635553dc2399392f4dc8e8f20f890  .agents/skills/ui-design/SKILL.md
 4833c9988816901d5f6cc5d9c235349538ba51ab17851231534dc14c947b801d  .agents/skills/ui-design/agents/openai.yaml
 ab8a83a5e0f1cee0d4c73cd6a82919a318b7e6b50c43d09bfa58eb606f1c857e  .agents/skills/ui-design/assets/DESIGN.template.md
 831b8389b0c348ad80b81c23e9c67f42ce3ce01bf06fa01fd28f9d8fde3549e7  .agents/skills/ui-design/assets/IMAGES.template.md
@@ -536,7 +536,7 @@ f03945a3c8dd5838eb312b1094365839b03d3574030da4e0aa2d1aa5b5622248  .agents/skills
 914d38fc3a617383fc756407144cead9cd2beb009fd675d9b1262e754299d325  .agents/skills/ui-design/scripts/scope-check.mjs
 08647ba0ba28c619c4ed742f59d660f3dd05e72cbc4822f396478dd2e311348d  .agents/skills/ui-design/scripts/validate-ui.mjs
 40e8cf8f8e353028fadb42037a0aa60b509489ab3e865b4697d310a9fe78c30d  .agents/skills/ui-design/scripts/winprog.mjs
-3414b3954ec915580c95f3e121dca95777e475f8143dfe41fd7f9fe0327a2ae0  .agents/skills/verify-proof/SKILL.md
+fb60eac9b4453370b3c3e58d31793df945c9c6cc46c66284117520d1b8377821  .agents/skills/verify-proof/SKILL.md
 69699dbfaa3114d055151ad4e3eb60008446e849153b1ee44a831f4cad2ce4e5  .agents/skills/verify-proof/agents/openai.yaml
 cb87eb6f5de2fc6d5e31bbda415ff1403ad2693a2afaeaffd4d9cd778d143363  .agents/skills/verify-proof/assets/VERIFY.template.md
 0c7cdeeaf95353477f597988f3c6ada43d1d8dbbf8fbb49469167c5b51bec252  .agents/skills/verify-proof/assets/ledger-template.md
@@ -549,7 +549,7 @@ cb87eb6f5de2fc6d5e31bbda415ff1403ad2693a2afaeaffd4d9cd778d143363  .agents/skills
 113e23c2cc68fa5a58c98914ea9ecc156766c71ee2111e86dcebf0cb42638242  .agents/skills/verify-proof/scripts/runtime-versions.mjs
 9b93c8ba2d9e24ea2e15f528e9edcaf31b0bf93889eed461906790b6a3c2a117  .agents/skills/verify-proof/scripts/validate-verify.mjs
 40e8cf8f8e353028fadb42037a0aa60b509489ab3e865b4697d310a9fe78c30d  .agents/skills/verify-proof/scripts/winprog.mjs
-f7aad73bed999307ab0e9b3a267ab4ec68b0db66431cb5144c22aeabd0b5ba32  .agents/skills/visual-proof/SKILL.md
+3e5ce5123bd2fec6310d054a9ff2b6a63b6ccaae2759349ef342fbc4aa4fde98  .agents/skills/visual-proof/SKILL.md
 b1ebe9643c88639f5a344f32de9d915014e7ed5a31683662597b74d9f865baca  .agents/skills/visual-proof/agents/openai.yaml
 8e3413338a4525cb7e64b184c6add50d27cb28980dc00426e71925ac2231394e  .agents/skills/visual-proof/assets/OUTPUT.template.md
 8018d3abb9157e52526686d81fbe08660cb18cc022fd0a908e1daaed9e585f4d  .agents/skills/visual-proof/assets/ledger-template.md
@@ -600,7 +600,7 @@ d8ccce8aa8729fbf4f181c6933eb2a72af6b109cad3501e040a89910a1c8436e  .claude/agents
 475aaa3dd305ade77236d82b90ca3931cce4525b8fa9789d9524d32cdb5e7932  .claude/agents/proofline-security-reviewer.md
 3a06814b2c03c2e2e1b55823613a2d5cfa3ff6583706f1fc2a4dbccb1dc218c4  .claude/agents/proofline-task-author.md
 005a08199a40cc5e1a6c4aea4cd16690b038e16f811fecf43d218dc3e4c4f2a8  .claude/agents/proofline-verifier.md
-80ad46f1209816645f76d294a478bf850ae628db73afd29874a974f8dfd8b6b5  .claude/skills/proofline/SKILL.md
+ae43cd5f1a47eb6a8948b7279b9c49699094e76ce16a366cd8e6e80ca7b6f760  .claude/skills/proofline/SKILL.md
 1735ca8c588854cc1d3e011f893742a1f5c3e84d76f8903d472876837c607977  .codex/agents/proofline-architect.toml
 89021670b675a3e79d3f1556e7dae6b2f1a0df05b8ab5b353099476a2f29c4f8  .codex/agents/proofline-data-architect.toml
 11a05e35f8a370b0ae0dfc3969f33109373baf93035f37a7d97cf889ed7a563d  .codex/agents/proofline-designer.toml
