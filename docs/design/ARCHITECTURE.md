@@ -13,7 +13,7 @@ Sources: `docs/product/site/PRD.md`, `DECISION.md`, `REVIEW.md` (round 3); the p
 | Visitor, crawler, AI agent | `https://proofline.technology` | both | HTML pages of the address table (ADR 0002), `sitemap.xml`, `robots.txt`, `/llms.txt`, `<page>.md` |
 | proofline repository (`furkansarikaya/proofline`, public) | codeload archive `https://codeload.github.com/furkansarikaya/proofline/tar.gz/<commit>`; REST `tags`, `compare/{pin}...{tag}` (sync) | proofline -> site (read only) | archive contents verified against `sync/lock.json`; API JSON |
 | Vercel (Hobby, existing project of proofline.technology) | Git integration on this repository; `vercel.json`; dashboard Deployment Protection, retention, Domains redirect | both | `npm run build` -> `dist/`; response headers; production branch `main`; Instant Rollback as the way back |
-| GitHub Actions | `.github/workflows/{ci,sync}.yml` | both | required check `verify`; sync PR on `sync/proofline` |
+| GitHub Actions | `.github/workflows/{ci,sync}.yml` | both | `verify` runs on every PR (ADR 0013); sync PR on `sync/proofline` |
 | Google Search Console, Bing Webmaster Tools | DNS TXT (Domain property); sitemap submission by hand | site -> consoles | FR-21, FR-23 |
 | DNS provider (owner) | apex and www records, TXT records | owner | not changed when the same Vercel project is reused |
 
@@ -30,7 +30,7 @@ Sources: `docs/product/site/PRD.md`, `DECISION.md`, `REVIEW.md` (round 3); the p
 | C7 | Sync pin and lock | container | `sync` | new | `pin.json`, `lock.json`; the only files a sync PR changes |
 | C8 | Build and check scripts | container | `scripts` | new | `.mjs` scripts; none publishes or deploys |
 | C9 | Hosting configuration | container | `vercel.json` | new | build command, output, trailing slash, headers, `git.deploymentEnabled` |
-| C10 | GitHub workflows | container | `.github` | built (sync: GH-49) | ci (required `verify`); sync (weekly `schedule` + `workflow_dispatch` with optional `commit`; permissions `contents`, `pull-requests`, `issues: write`; steps prepare (token), build (`npm ci && npm run build`, no token), publish (token); ADR 0012) |
+| C10 | GitHub workflows | container | `.github` | built (sync: GH-49) | ci (`verify` on every PR; ADR 0013); sync (weekly `schedule` + `workflow_dispatch` with optional `commit`; permissions `contents`, `pull-requests`, `issues: write`; steps prepare (token), build (`npm ci && npm run build`, no token), publish (token); ADR 0012) |
 | C11 | Operations records | container | `ops` | new | `LAUNCH.md`, `old-sitemap.txt`, `SETTINGS.md` |
 | C12 | Tests and fixtures | container | `tests` | new | node tests, sanitizer fixtures, mini archive, Playwright specs, LHCI config |
 | C13 | Git ignore rules | container | `.gitignore` | modify | add `node_modules/`, `dist/`, `.cache/` |
@@ -84,7 +84,7 @@ Public contracts (`contract_change` none today, all new): the address table (sea
 - Vercel project: the existing project is connected to this repository (production branch `main`) by the hosting task; the way back is Instant Rollback to the new site's previous production deployment.
 - proofline repository: read only at a pin; the site depends on README Status sentences, the Install..What it supports range and the proof.md figures sentence; an upstream rewording fails the site build by design.
 - Upstream defects worked around: two Version lines in README Status (lines 31-32) and in Versioning and license (120-121), so the version comes from `docs/proof.md`; heading `## Quick start (5 minutes)` (line 58) must lose its suffix before the real pin (FR-31; AC-37 is a waiting condition of the launch, done by the owner upstream).
-- Branch ruleset on `main`: new, set by the CI task; every PR, including the sync PR, needs `ci / verify`.
+- `main` has no ruleset and no merge-blocking check (owner decision 2026-12-04, ADR 0013); `ci / verify` runs on every PR, including the sync PR.
 
 ## Migration
 
@@ -109,7 +109,7 @@ Public contracts (`contract_change` none today, all new): the address table (sea
 | Get-started command spans compared only when marked | heuristic detection | REVIEW two-engineer test (FR-4, AC-3) |
 | AC-4 pattern as written (no word boundary) | add `\b` | PRD is the contract; REVIEW R3-10 false positive |
 | EN renders the README sentences; TR hand translation under the same guard | quote English on TR pages; no guard | AC-12 exempts only synced-page quotes; README is not synced |
-| One required check `verify` | one check per concern | one approval click per sync PR (G1) |
+| One check `verify` | one check per concern | one approval click per sync PR (G1) |
 | Sync API calls with GITHUB_TOKEN | anonymous 60/h | G6; shared runner IPs (inferred) |
 
 ## ADRs
@@ -121,10 +121,11 @@ Public contracts (`contract_change` none today, all new): the address table (sea
 - 0005 Stay on the existing Vercel project, use Instant Rollback to the new site's previous production deployment as the way back, and keep non-production builds out of search (accepted, revised 2026-11-19 by the owner's decision)
 - 0006 Enforce privacy with a strict CSP from vercel.json, keep the origin referrer to the repository, and state privacy and licence in one footer line (accepted)
 - 0007 Save weekly traffic snapshots to an orphan traffic-data branch, warn after 10 days, and tell the owner by GitHub issues (superseded by PRD L-4: the job is removed)
-- 0008 Gate every change with one required CI check that builds twice, checks dist/, runs axe and Lighthouse, and verifies workflow permissions (accepted)
+- 0008 Gate every change with one required CI check that builds twice, checks dist/, runs axe and Lighthouse, and verifies workflow permissions (accepted; ruleset part superseded by ADR 0013)
 - 0009 Run browser checks with the Playwright library under node:test, not with the Playwright Test runner (accepted)
 - 0010 Add the contact page at /contact/ and /tr/iletisim/, a last "Contact" menu entry, and plain links with a mailto address (accepted; adds the row `contact` to the address table of ADR 0002 and the header menu entry, built by TASK-026)
 - 0011 Register each site-written page pair as one entry of the translation index (accepted; narrows ADR 0002 point 3 for site-written pages: pairs are entries of `PAIRS` in `src/lib/translations.ts`, built by TASK-004)
+- 0013 Keep main without a ruleset or a merge-blocking check, and run CI on every pull request (accepted; ADR 0013 supersedes the ruleset parts of ADR 0008 and the last sentence of ADR 0003 point 8)
 
 ## Q-5 closure
 
@@ -185,8 +186,8 @@ Answers in English: the plan is Hobby (personal, non-commercial open-source proj
 2. Sync core: pin, lock, fetch, verify, transform, sanitizer fixtures, link map, pin facts, `/llms.txt` and `.md` (AC-41, AC-44, AC-47). The real pin is set only after the upstream README change (AC-37).
 3. Site pages (needs `docs/design/DESIGN.md` from `design ui`): four pages x 2 languages, indexes, 404, footer, translation index, stamp. Footer wording comes from `design ui` (Q-3).
 4. Search: Pagefind, Component UI under the CSP, CLS.
-5. `ci.yml` and checks: check-dist, serve-dist, axe, LHCI, determinism, check-workflows, indexing variants (AC-42, AC-43, AC-45, AC-46, AC-47). Acceptance: the `main` ruleset exists with required status check `ci / verify`, a required PR, no required approvals and blocked force pushes; the setting and its date are recorded in `ops/SETTINGS.md`.
-6. `sync.yml`: tag-follow, PR in place, red PR (built in GH-49 and tested on fixtures with a fake API), approval-required observation (TASK-062). Acceptance: the repository setting "Allow GitHub Actions to create and approve pull requests" is on and recorded in `ops/SETTINGS.md`; the repository is public (recorded); one real sync PR shows the approval-required run and the check blocking the merge until it passes.
+5. `ci.yml` and checks: check-dist, serve-dist, axe, LHCI, determinism, check-workflows, indexing variants (AC-42, AC-43, AC-45, AC-46, AC-47). Acceptance: `ci / verify` runs on every PR and on every push to `main`; `main` has no ruleset and no merge-blocking check (ADR 0013).
+6. `sync.yml`: tag-follow, PR in place, red PR (built in GH-49 and tested on fixtures with a fake API), approval-required observation (TASK-062). Acceptance: the repository setting "Allow GitHub Actions to create and approve pull requests" is on and recorded in `ops/SETTINGS.md`; the repository is public (recorded); one real sync PR shows the approval-required run and `ci / verify` running on that pull request (`main` has no ruleset, so the check does not block the merge; ADR 0013).
 7. Removed (PRD L-4): the traffic snapshot job and its task are gone; nothing is built for it.
 8. Hosting and launch checklist (owner deploys): acceptance: (a) the existing Vercel project of proofline.technology is connected to this repository with production branch `main`; (b) Deployment Protection is Standard or stronger, production deployment retention is at least 7 days, and the Domains redirect www -> apex is permanent, each recorded with its date in `ops/SETTINGS.md`; (c) the plan is recorded as Hobby for a personal, non-commercial open-source project; (d) `ops/LAUNCH.md` holds the FR-32 order with the switch before the rehearsal, the rehearsal steps and result (AC-30) and the promote step after a rollback (AC-31); (e) the curl checks right after the switch pass (robots.txt, AC-29 redirects, headers, `.md` content type, 404 status); (f) `ops/old-sitemap.txt` holds the 94 old addresses.
 9. Documentation edits: Q-5 (j), applying `PRD-CHANGES.md`, DEC-2 and DEC-3.
