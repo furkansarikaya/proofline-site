@@ -16,3 +16,4 @@ Each entry links the file and gives its title and, in brackets, the first word o
 - [0010. Add the contact page at /contact/ and /tr/iletisim/, a last "Contact" menu entry, and plain links with a mailto address](0010-contact-page-address-and-links.md) [accepted]
 - [0011. Register each site-written page pair as one entry of the translation index](0011-translation-index-pairs-are-index-entries.md) [accepted]
 - [0012. Run the sync job in three steps so the GITHUB_TOKEN is absent while npm ci and the build run](0012-sync-job-token-absent-during-build.md) [accepted]
+- [0013. Keep main without a ruleset or a merge-blocking check, and run CI on every pull request](0013-no-ruleset-on-main-ci-runs-on-every-pull-request.md) [accepted]
