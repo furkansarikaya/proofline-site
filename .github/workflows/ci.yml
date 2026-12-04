@@ -11,7 +11,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # measured 2026-11-20: run 44704593187 1 min 6 s, run 44704839510 47 s
+    timeout-minutes: 8 # raised from 5 (ADR 0008, GH-53): step install 2 min 44 s in run 47216396609 attempt 1, 4 min 19 s in run 46903713390 attempt 3
     steps:
       - name: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

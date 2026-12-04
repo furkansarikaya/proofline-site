@@ -41,6 +41,7 @@ function violations(file) {
   }
   for (const value of parsed) {
     if (typeof value !== 'string' || !/^[^@\s]+@[0-9a-f]{40}$/.test(value)) found.push(`uses not pinned to a 40-character commit SHA: ${String(value)}`);
+    else if (/@0{40}$/.test(value)) found.push(`uses pinned to the all-zero SHA, not a commit: ${value}`);
   }
   const raw = source.split('\n').map((line, index) => ({ line, index: index + 1 }))
     .filter(({ line }) => /^\s*(?:-\s+)?uses:\s/.test(line));

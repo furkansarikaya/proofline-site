@@ -581,7 +581,7 @@ describe('home pages', { timeout: 120000 }, () => {
       }
     }
     // The build guard of the project reads the same pages and finds nothing.
-    const guard = spawnSync(process.execPath, [join(root, 'scripts', 'check-dist.mjs'), 'guards', built.outDir], { cwd: root, encoding: 'utf8' });
+    const guard = spawnSync(process.execPath, [join(root, 'scripts', 'check-dist.mjs'), 'guards', built.outDir], { cwd: root, encoding: 'utf8', timeout: 30000 });
     assert.equal(guard.status, 0, `the install-time guard passes on the built home pages: ${(guard.stdout ?? '') + (guard.stderr ?? '')}`.slice(-400));
   });
 
