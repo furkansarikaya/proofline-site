@@ -39,6 +39,7 @@ Details: `.agents/WORKFLOW.md` "Sources of truth", the lead skill, its `DISPATCH
 <!-- proofline:end -->
 
 ## Project rules
+- A test asserts on data it recorded itself, never on a module-level array other tests fill, so it passes when run alone (lesson lc-3b11f58f)
 - This site markets and documents proofline. Every number and claim on
   the site comes from the proofline repository (README, docs/proof.md,
   docs/limits.md, CHANGELOG, decisions) at the pinned version, with its

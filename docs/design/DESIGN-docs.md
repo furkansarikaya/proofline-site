@@ -149,7 +149,7 @@ One row for each file of `src/components/docs/` and `src/layouts/docs/`, and one
 | `--measure` | `33em` | text column | none (see DESIGN.md step-body) |
 | Breakpoint 1180px | | the outline needs a third column | 820 and 1000 leave a text column narrower than 33em at 1000 |
 | Components | Docs layout, tree, outline, code block with copy, scroll table, catalogue list, stale notice, page foot, search button | the docs surface | the base's header, controls and icons are reused unchanged |
-Planned paths: `src/layouts/docs/`, `src/components/docs/`, `public/assets/docs.js`, tokens in `src/styles/tokens.css`.
+Paths: `src/layouts/docs/`, `src/components/docs/`, `public/assets/docs.js`, tokens in `src/styles/tokens.css`.
 
 ## Pattern justifications
 - `hairline-newspaper`: the shared base (direction C) draws with 1px hairlines; here they only separate sections and rows (above each H2, between catalogue rows, around the Role and Version row, above the page foot), and boxes are limited to what scrolls or is pressed. No column rules, no boxed card grid.
@@ -157,7 +157,7 @@ Planned paths: `src/layouts/docs/`, `src/components/docs/`, `public/assets/docs.
 - `eyebrow-label`: not used; the small group titles of the tree ("Guides", "Concepts") are ordinary sentence case labels that say what lies below.
 
 ## Gaps
-- Nothing is built; every path above is planned.
+- Built: `src/layouts/docs/`, `src/components/docs/` and `public/assets/docs.js` exist (tokens in `src/styles/tokens.css`); the bullets below are what is still open.
 - The docs home (`/docs/`, `/tr/docs/`) is not drawn in the sample. It follows these rules: the tree on the left, the text column holds one sentence of what the documents are, the `/llms.txt` link, then every page by group as plain lists (also the no-script way in, ADR 0002); the Turkish page lists the Turkish guides and links the English-only pages marked `EN`.
 - The catalogue has no grouping because the sources' `Role:` lines are not uniform (some skills have none).
 - The search panel is Pagefind's real component, proven under the CSP of ADR 0006 by `tests/search.mjs` (TASK-057). The no-result line, its polite announcement, the focus return after the shortcut and `/docs/#search` are closed by GH-62 (`tests/search.mjs`). Open follow-up: the assertive "Search failed" announcement after an index failure, which needs the same kind of `docs.js` change.

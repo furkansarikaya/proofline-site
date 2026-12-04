@@ -205,7 +205,7 @@ Waiting condition of the launch (not a task here): the owner changes the README 
 | Pagefind Component UI might need inline styles; WebAssembly needs `'wasm-unsafe-eval'` | search task (4) |
 | GITHUB_TOKEN sync PR CI might not wait in a visible approval-required state | sync task (6); seen once on a real PR |
 | Pagefind or Astro output might differ between two builds | CI task (5); the check names files |
-| Scheduled workflows of this public repository can stop silently (60 days, G4) | monthly Actions look (task 8); sync.yml has no stale issue (ADR 0007 superseded) |
+| Scheduled workflows of this public repository can stop silently (60 days, G4) | the owner looks at the Actions tab of this repository once a month; sync.yml opens no issue when it stops |
 | The real pin must follow the README fix; at the candidate pin AC-37 fails | owner upstream (waiting condition), then task 2 sets the pin |
 | An upstream rewording of a guarded sentence keeps every sync red | by design; upstream issue text in the red PR |
 | `.md` Content-Type override, HSTS default and `git.deploymentEnabled` source branch on Vercel unproven | hosting task (8) |

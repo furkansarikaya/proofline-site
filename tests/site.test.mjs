@@ -838,6 +838,7 @@ describe('workflow', () => {
       ['uses: actions/checkout@abc1234 # v7.0.1', /uses not pinned/],
       [`uses: actions/checkout@${sha}`, /without a version comment/],
       [`uses: actions/checkout@${sha} # latest`, /without a version comment/],
+      [`uses: actions/checkout@${'0'.repeat(40)} # v7.0.1`, /uses pinned to the all-zero SHA, not a commit: actions\/checkout@0{40}/],
     ]) {
       const fixture = makeTree({ 'w.yml': minimalWorkflow(uses) });
       const result = node(['scripts/check-workflows.mjs', join(fixture, 'w.yml')]);
@@ -846,6 +847,10 @@ describe('workflow', () => {
     }
     const pinned = makeTree({ 'w.yml': minimalWorkflow(`uses: actions/checkout@${sha} # v7.0.1`) });
     assert.equal(node(['scripts/check-workflows.mjs', join(pinned, 'w.yml')]).status, 0);
+    const zeroLeading = makeTree({ 'w.yml': minimalWorkflow(`uses: actions/checkout@${'0'.repeat(39)}1 # v7.0.1`) });
+    const zeroLeadingRun = node(['scripts/check-workflows.mjs', join(zeroLeading, 'w.yml')]);
+    assert.equal(zeroLeadingRun.status, 0, zeroLeadingRun.stdout);
+    assert.doesNotMatch(zeroLeadingRun.stdout, /all-zero/);
     const reusable = makeTree({ 'w.yml': `name: w\non: push\npermissions: {contents: read}\njobs:\n  call:\n    uses: org/repo/.github/workflows/x.yml@v1 # v1.0.0\n` });
     assert.match(node(['scripts/check-workflows.mjs', join(reusable, 'w.yml')]).stdout, /uses not pinned/);
     const flow = makeTree({ 'w.yml': minimalWorkflow(`{uses: actions/checkout@${sha}}`) });
@@ -861,10 +866,28 @@ describe('workflow', () => {
     assert.equal(lines[2].trim(), 'uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0');
   });
 
-  it('verify job has a 5 minute timeout from measured runs', () => {
-    assert.equal(ci().jobs?.verify?.['timeout-minutes'], 5);
+  it('verify job has an 8 minute timeout from a measured download slowness', () => {
+    assert.equal(ci().jobs?.verify?.['timeout-minutes'], 8);
     const line = read('.github/workflows/ci.yml').split('\n').find((part) => /timeout-minutes:/.test(part)) ?? '';
-    for (const token of ['44704593187', '1 min 6 s', '44704839510', '47 s']) assert.ok(line.includes(token), token);
+    for (const token of ['47216396609', '2 min 44 s', '46903713390', '4 min 19 s']) assert.ok(line.includes(token), token);
+  });
+
+  it('child processes of the header-footer and home tests carry a timeout', () => {
+    for (const file of ['tests/header-footer.test.mjs', 'tests/home.test.mjs']) {
+      const text = read(file);
+      const calls = [];
+      for (const match of text.matchAll(/(?<![.\w])(spawnSync|execFileSync|spawn)\(/g)) {
+        let depth = 1;
+        let end = match.index + match[0].length;
+        for (; end < text.length && depth > 0; end++) depth += text[end] === '(' ? 1 : text[end] === ')' ? -1 : 0;
+        calls.push(text.slice(match.index, end));
+      }
+      assert.ok(calls.length >= 2, `${file}: the child process calls are found`);
+      for (const call of calls) {
+        const timeout = Number(/\btimeout:\s*(\d+)/.exec(call)?.[1]);
+        assert.ok(timeout > 0 && timeout <= 120000, `${file}: ${call.slice(0, 60)} carries a timeout of at most 120000 ms (found ${timeout})`);
+      }
+    }
   });
 
   it('workflow check passes on ci.yml and fails on a missing or write-all permissions block', () => {

@@ -37,6 +37,12 @@ Job `verify` now pins three actions: `actions/checkout` v7.0.1, `actions/setup-n
 
 The `node --test` step still runs `npm test`; its `package.json` body now adds the reporter `tests/file-times.mjs` next to `spec`, so the log prints one `file time: <path> <ms> ms` line per test file as each file ends (hooks included, ` (failed)` on a failing file). Budget per test file on the CI runner: at most 60 s, with no exception. `tests/indexing.test.mjs` took 98 s to 99 s in run 46878147572 with its builds one after another and now runs its 12 variant builds concurrently (GH-64). The stall of run 46878147572 attempt 1 was not traced to a cause inside a test file; the child processes the tests start (`spawnSync` and the `node --test` sweep runner) now carry timeouts, and the sweep runner is killed with its whole process group.
 
+## Amendment 2026-12-04 (GH-53: verify timeout for the system package download and the all-zero pin)
+
+Two attempts of job `verify` were cancelled at the 5-minute limit: run 47216396609 attempt 1 (step `install` 2 min 44 s, job cancelled at 5 min 3 s in `determinism compare`) and run 46903713390 attempt 3 (step `install` 4 min 19 s, job cancelled at 5 min 16 s in `node --test`); the successful attempts of run 46903713390 spent 35 s and 19 s in `install`. The product owner states that the slow part was the apt download of Playwright's system packages (`--with-deps`), which the `playwright cache` step does not cover.
+
+`timeout-minutes` of job `verify` is raised from 5 to 8 minutes for this download slowness, the case the GH-60 amendment allows. No step or cache for the system packages is added (owner decision 2026-12-04). A hung step now runs up to 3 minutes longer before the job is cancelled. The GH-60 rule stands: a slow or stalled test is fixed in the test, never by a higher limit. `scripts/check-workflows.mjs` also fails on a `uses:` value pinned to the all-zero 40-character SHA, which has the form of a pin but names no commit (GH-49 REVIEW_TESTS-3).
+
 ## Alternatives considered
 
 - Build-only CI with checks run by hand: nothing would block a red sync PR (FR-13) or a CSP regression. Rejected.
