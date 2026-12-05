@@ -25,7 +25,8 @@ function hasOpenRequest(dir) {
     if (m[1] > (newest.get(m[2]) ?? '')) newest.set(m[2], m[1]);
   }
   for (const [slug, num] of newest) {
-    const answered = all.some((n) => { const a = /^([0-9]{3})-(.*)\.yaml$/.exec(n); return a !== null && a[2] === slug && a[1] >= num; });
+    // issue 420: a closing record `MMM-closed-<slug>.yaml` (rejected by the user, or superseded) ends it as well
+    const answered = all.some((n) => { const a = /^([0-9]{3})-(.*)\.yaml$/.exec(n); return a !== null && (a[2] === slug || a[2] === `closed-${slug}`) && a[1] >= num; });
     if (!answered) return true;
   }
   return false;
@@ -68,6 +69,9 @@ function approvalMessages(out, prev) {
   const mu = prefixed(out, 'multi: ', 11, 200);
   if (mu.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: several approvals in one message: ${mu.join(';')}`;
   // A410: a segment refused because several runs wait, with the run names to type; each run's step names it alike, so it is said once
+  // issue 420: the user's "reject" closed the open batch request
+  const cl = prefixed(out, 'closed: ', 1, 300);
+  if (cl.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: request ${cl[0]}`;
   const ru = [...new Set(prefixed(out, 'runs: ', 20, 300))].slice(0, 5);
   if (ru.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: ${ru.join('; ')}`;
   return msgs;
@@ -120,7 +124,9 @@ export async function handle(ctx) {
   const timeoutMsg = (run, tree) => (anyFileHolds([`${tree}/.agents/runs/${run}/approvals`, `${ctx.sharedLocal}/approvals`], `capture_id: "${sess}:${capS}:${h}"`)
     ? "proofline: your approval was recorded (the approval step ran past the hook's time budget but finished writing it)."
     : "proofline: your approval could not be recorded, send it again (the approval step ran out of time).");
-  if (ctx.act !== 'INVALID' && requestOpen) {
+  // A424 (issue 421): a reasoned waiver ("waive QA-1: <reason>") is its own approval, so the step also runs for it when no request is open
+  const waiveLine = /^waive[ \t]+[A-Za-z][A-Za-z0-9_]*-[0-9]+[^\n]*:/im.test(pt);   // column 0 only; the core judges the whole message
+  if (ctx.act !== 'INVALID' && (requestOpen || waiveLine)) {
     ctx.tick(); const a0 = ctx.v;
     try { put(marker, `${h}\n`); } catch { /* ignore */ }
     const r = await ctx.agent(['approve-pending', ctx.act], { budgetMs, promptCapture });

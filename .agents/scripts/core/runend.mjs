@@ -5,16 +5,17 @@ import { hgit, populatedGitlinks } from './hgit.mjs';
 import { entryRecordPath } from './codexprofile.mjs';
 import { frictionReport } from './friction.mjs';
 import { rulesCommand } from './rules.mjs';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { now } from './clock.mjs';
 import { byCodePoint, inside, posixForm, realpathPosix, samePath } from './pathin.mjs';
 import { archiveSkips } from './tarlite.mjs';
 import { ecosystemRows } from './ecodata.mjs';
 import { fail } from './errors.mjs';
-import { fixRoundsUsed, maxFixRounds, taskOwnedPaths } from './gates.mjs';
+import { fixRoundsSpent, fixRoundsUsed, maxFixRounds, maxSecretsFixRounds, secretsFixRoundsUsed, taskOwnedPaths } from './gates.mjs';
 import { git, isAncestor, headSha } from './git.mjs';
 import { isTaskCopy, retireCopy } from './taskcopy.mjs';
+import { removeImportFolder } from './importscratch.mjs';
 import { recordedSource } from './adapters/lib.mjs';
 import { verifySeal } from './ledger.mjs';
 import { enforceTaskBranch, setRunValue } from './lifecycle.mjs';
@@ -116,7 +117,8 @@ export function terminateRun(ctx, id, outcome) {
   if (!justificationOk(evidence)) fail('terminate requires the evidence behind it (>=20 chars: the failing gate records, the failing command and its output)');
   if (outcome === 'FAILED') {
     const used = fixRoundsUsed(ctx, dir); const max = maxFixRounds(ctx, dir);
-    if (!(used > max)) fail(`FAILED requires the fix rounds to be exhausted (${used} failing rounds, max_fix_rounds ${max}); use BLOCKED for an environment/tooling/external blocker`);
+    // A423: the SECRETS rounds past their own bound end the run too
+    if (fixRoundsSpent(ctx, dir).kind === '') fail(`FAILED requires the fix rounds to be exhausted (${used} failing rounds, max_fix_rounds ${max}; ${secretsFixRoundsUsed(ctx, dir)} SECRETS rounds, review.max_secrets_fix_rounds ${maxSecretsFixRounds(ctx)}); use BLOCKED for an environment/tooling/external blocker`);
   }
   const prev = sectionValue(ctx, dir, 'execution', 'state');
   setRunValue(ctx, id, 'execution', 'state', outcome);
@@ -129,6 +131,12 @@ export function terminateRun(ctx, id, outcome) {
 }
 
 // ---- archive ------------------------------------------------------------------------------------------------------------------------
+
+/** The last lines of a program's error output, at most 400 characters, as `: <text>` ('' when it said nothing). @param {Buffer} b */
+function tail(b) {
+  const s = b.toString('utf8').trim().split(/\r?\n/).slice(-3).join(' | ');
+  return s === '' ? '' : `: ${s.length > 400 ? `...${s.slice(-400)}` : s}`;
+}
 
 /** `[ -L P ]` @param {string} p */
 function isLink(p) { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } }
@@ -169,10 +177,26 @@ export function archiveEntries(runPath) {
 }
 
 /**
- * `archive_run ID RUNDIR` (A200): a compressed copy of the run's records under <main tree>/.agents/local/archive/<ID>/, the newest archive.keep runs kept.
- * @param {Context} ctx @param {string} id @param {string} runPath
+ * A422 (issue 434): the entries of `archiveEntries` copied into STAGE (`<STAGE>/<ID>/...`, a link copied as a link), for a tar that cannot take the list: the Windows tar
+ * (`C:\Windows\System32\tar.exe`, bsdtar 3.8.9) reads the `-T` names in the ANSI code page and cannot open a non-ASCII name (`tar: : Couldn't visit directory`), whatever LC_ALL
+ * says, while it walks a folder with the wide-character calls. @param {string} runPath @param {string} stage
  */
-export function archiveRun(ctx, id, runPath) {
+export function stageEntries(runPath, stage) {
+  const parent = path.dirname(runPath);
+  for (const e of archiveEntries(runPath)) {
+    const from = path.join(parent, e); const to = path.join(stage, e);
+    const st = lstatSync(from);
+    if (st.isDirectory()) mkdirSync(to, { recursive: true });
+    else if (st.isSymbolicLink()) symlinkSync(readlinkSync(from), to);
+    else copyFileSync(from, to);
+  }
+}
+
+/**
+ * `archive_run ID RUNDIR` (A200): a compressed copy of the run's records under <main tree>/.agents/local/archive/<ID>/, the newest archive.keep runs kept.
+ * @param {Context} ctx @param {string} id @param {string} runPath @param {string} [platform]
+ */
+export function archiveRun(ctx, id, runPath, platform = process.platform) {
   let keep = ctx.config().get('archive.keep', '10');
   if (keep === '' || /[^0-9]/.test(keep)) keep = '10';
   const kept = Number(keep);
@@ -183,17 +207,28 @@ export function archiveRun(ctx, id, runPath) {
   try { mkdirSync(`${root}/${id}`, { recursive: true }); } catch { fail(`could not create ${root}/${id}; the run is kept`); }
   const stamp = now().iso.replace(/[-:]/g, '');
   const file = `${root}/${id}/${id}-${stamp}.tar.gz`;
+  const stage = `${root}/${id}/.stage-${stamp}`;
   const old = process.umask(0o077);
-  let ok = false;
+  let ok = false; let why = '';
   try {
-    const spec = tarSpec(file, ctx.cwd);
-    // A417: the names come on stdin, NUL-separated, without recursion: the list leaves out what ARCHIVE_LIST skips (build copies and screenshots), never the ledger; no macOS
-    // AppleDouble (._) copies of extended attributes either
-    const list = Buffer.from(`${archiveEntries(runPath).join('\0')}\0`, 'utf8');
-    const a = proc.run('tar', ['-czf', spec.file, '-C', path.dirname(runPath), '--null', '--no-recursion', '-T', '-'], { cwd: spec.cwd, env: { ...ctx.childEnv(), COPYFILE_DISABLE: '1' }, input: list, stdio: ['pipe', 'ignore', 'ignore'] });
-    ok = a.status === 0 && proc.run('tar', ['-tzf', spec.file], { cwd: spec.cwd, env: ctx.childEnv(), stdio: ['ignore', 'ignore', 'ignore'] }).status === 0;
-  } finally { process.umask(old); }
-  if (!ok) { rmSync(file, { force: true }); fail(`could not archive the records of ${id} into ${root}/${id}; the run is kept (set archive.keep: 0 to skip the archive)`); }
+    const spec = tarSpec(file, ctx.cwd, platform);
+    /** @type {{ status: number, stderr: Buffer }} */ let a;
+    if (platform === 'win32') {
+      // A422: on Windows the kept entries are copied into a private folder that tar walks itself (the folder holds exactly the list; non-ASCII names survive)
+      try { stageEntries(runPath, stage); } catch (e) { why = `; staging the records failed: ${e instanceof Error ? e.message : String(e)}`; }
+      a = why !== '' ? { status: 1, stderr: Buffer.alloc(0) } : proc.run('tar', ['-czf', spec.file, '-C', stage, '--', path.basename(runPath)], { cwd: spec.cwd, env: { ...ctx.childEnv(), COPYFILE_DISABLE: '1' }, stdio: ['ignore', 'ignore', 'pipe'] });
+    } else {
+      // A417: the names come on stdin, NUL-separated, without recursion: the list leaves out what ARCHIVE_LIST skips (build copies and screenshots), never the ledger; no macOS
+      // AppleDouble (._) copies of extended attributes either
+      const list = Buffer.from(`${archiveEntries(runPath).join('\0')}\0`, 'utf8');
+      a = proc.run('tar', ['-czf', spec.file, '-C', path.dirname(runPath), '--null', '--no-recursion', '-T', '-'], { cwd: spec.cwd, env: { ...ctx.childEnv(), COPYFILE_DISABLE: '1' }, input: list, stdio: ['pipe', 'ignore', 'pipe'] });
+    }
+    const t = a.status === 0 ? proc.run('tar', ['-tzf', spec.file], { cwd: spec.cwd, env: ctx.childEnv(), stdio: ['ignore', 'ignore', 'pipe'] }) : a;
+    ok = t.status === 0;
+    // A422 (issue 434): what tar said is kept for the message, so a failure on another platform can be read from its log
+    if (!ok && why === '') why = `; tar ${t === a ? '-c' : '-t'} exit ${t.status}${tail(t.stderr)}`;
+  } finally { process.umask(old); rmSync(stage, { recursive: true, force: true }); }
+  if (!ok) { rmSync(file, { force: true }); fail(`could not archive the records of ${id} into ${root}/${id}${why}; the run is kept (set archive.keep: 0 to skip the archive)`); }
   // keep the newest archive.keep run folders (by last write), whichever task they belong to
   let names = [];
   try { names = readdirSync(root); } catch { /* none */ }
@@ -441,6 +476,9 @@ export function cleanupRun(ctx, id, mergeProved = false) {
   const rs = recordedSource(fileText(ctx, `${dir}/TASK.md`) ?? ''); // A395: read before the run goes (its worktree's task copy is told by it)
   const source = rs !== null && rs.tracker !== 'markdown' ? `${rs.tracker} ${rs.url}` : '';
   const branch = { task: sectionValue(ctx, dir, 'repository', 'task_branch'), canonical: sectionValue(ctx, dir, 'repository', 'canonical_branch') }; // A396: read before the run goes
+  // A426 (#423 AC-5, AC-6): read before the run goes: the lead's import folders start recorded, and the path of the run's task copy
+  const imports = ledgerRows(ctx, dir, 'import-scratch').map((r) => /(?:^| )path=(\S+)/.exec(r.detail)?.[1] ?? '').filter((p) => p !== '');
+  const copyPath = sectionValue(ctx, dir, 'task_source', 'path');
   archiveRun(ctx, id, dir);
   const marker = `${ctx.root}/${ctx.config().get('active_run_file', '.agents/local/ACTIVE_RUN')}`;
   if (isFile(marker) && textLines(fileText(ctx, marker) ?? '').filter((l) => !/^[ \t\n\v\f\r]*$/.test(l)).join('\n') === id) writeFileSync(marker, '');
@@ -451,6 +489,14 @@ export function cleanupRun(ctx, id, mergeProved = false) {
   // A357: folders under .agents/runs that hold nothing at all (an empty scratch folder of a role) go with the run
   const empty = pruneEmptyRunFolders(`${ctx.root}/.agents/runs`);
   if (empty.length > 0) ctx.out(`removed empty run folders: ${empty.join(' ')}\n`);
+  for (const rel of [...new Set(imports)]) ctx.out(removeImportFolder(ctx, rel, id));
+  // A426 (#423 AC-6): a delivered tracker run (its merge proved by the delivery code) worked in the main working tree retires its local task copy as the worktree path does
+  // (A395): removed when its bytes are the ones start recorded, else moved to .agents/local/task-copies/ with a note. A run cleaned up without a proven merge (declined,
+  // FAILED or BLOCKED) keeps it: its issue stays open and the next start of the issue retires it.
+  if (mergeProved && !term && source !== '' && ctx.sharedMain() === ctx.root && copyPath !== '' && isTaskCopy(ctx, copyPath, id, source)) {
+    const said = retireCopy(ctx, id, copyPath);
+    if (said.includes('was moved') || said.startsWith('warning:')) ctx.out(said);
+  }
   retireMainLeftover(ctx, id);
   cleanupWorktree(ctx, id, term, mergeProved, source, branch);
   return 0;

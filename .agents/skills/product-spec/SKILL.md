@@ -4,7 +4,7 @@ description: Writes a product requirements document (PRD) with the user in the m
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.242"
+  version: "0.0.253"
 ---
 
 # product-spec
@@ -49,7 +49,7 @@ All scripts are read-only on the project, need only Node, and print `--json` on 
 | `check-prd.mjs` | `node scripts/check-prd.mjs <PRD.md\|slug> [--json] [--root DIR]` | 0 clean, 1 findings, 2 usage |
 | `check-prd.mjs --ready` | `node scripts/check-prd.mjs --ready <PRD.md\|slug> [--json] [--root DIR]` | 0 may be split (PRD clean, review verdict not do-not-ship and review check clean, no blocking question), 1 not ready (reasons printed), 2 usage |
 | `check-review.mjs` | `node scripts/check-review.mjs <REVIEW.md\|slug> [--json] [--root DIR]` | 0 clean (verdict, completeness answered, at least 3 topics never mentioned), 1 findings, 2 usage |
-| `check-coverage.mjs` | `node scripts/check-coverage.mjs <PRD.md\|slug> [--tasks-dir DIR] [--json] [--root DIR]` | 0 every requirement covered or deferred, 1 gap, 2 usage |
+| `check-coverage.mjs` | `node scripts/check-coverage.mjs <PRD.md\|slug> [--tasks-dir DIR] [--json] [--root DIR]` | 0 every requirement covered or deferred, 1 gap, 2 usage or a tracker that cannot be read (A427: with a tracker `tasks.adapter` and no `--tasks-dir` the tasks are its issues, [PRD-FORMAT.md](references/PRD-FORMAT.md#5-coverage)) |
 | `trace.mjs` | `node scripts/trace.mjs <FR-n\|NFR-n\|TASK-ID> [--prd <slug>] [--tasks-dir DIR] [--json] [--root DIR]` | 0 chain complete, 1 a link missing (named), 2 usage or unknown id |
 | `validate-product-claims.mjs` | `node scripts/validate-product-claims.mjs <doc.md> [--json] [--sections "A,B"] [--strict] [--allow-pending]` | 0 markers valid, 1 invalid marker (or unmarked with `--strict`), 2 usage |
 | `check-writing.mjs` | `node scripts/check-writing.mjs [--strictness relaxed\|strict] <PRD.md>` | sentence and paragraph length ([WRITING.md](references/WRITING.md)) |
@@ -79,7 +79,7 @@ These rules are identical in every proofline skill; `tests/shared/check-shared.m
 10. **Ledger.** Each step's rows are written before the next step starts; the ledger is the resume point and never records what did not happen.
 11. **Language.** Every file written inside a run (`.agents/runs/<ID>/`, reports included) is English, whatever the user's language; the user's own words appear only in a quote block, every line starting with `> ` (the language check exempts these lines and runs when a file is written, A171). Product text and quotes are never translated or transliterated to ASCII (ç→c, ş→s, ğ→g, ı→i, ü→u, ö→o): quote them in place (inline code, "double quotes" or a `> ` line) when the exact text is in the task's `TASK.md` or in a committed product file (A172), and never ask the user whether to translate. Standalone, `REPORT.md` and the final message use the user's language. Identifiers, paths, commands and enum values are never translated.
 12. **Commit identity.** Never commit, push or tag on the user's behalf unless asked; never assume the user's global git identity.
-13. **Temporary files** only in a fresh `mktemp -d` directory outside the repository, removed after use; never inside the repository, `.agents/runs/` or `.agents/local/` (unknown files there block the run). Inside a run, the content fingerprint comes from `.agents/scripts/agent.sh fingerprint <TASK-ID>`.
+13. **Temporary files** only in a fresh `mkdir -p .agents/runs/<TASK-ID>/scratch/ && mktemp -d .agents/runs/<TASK-ID>/scratch/XXXXXX` folder (the lead before `start`: the same under `.agents/local/scratch/`; cleanup removes the run's own folder and the folder holding the task text `start` read); never `/tmp`, `$TMPDIR` or elsewhere in the repository (unknown files there block the run). Inside a run, the content fingerprint comes from `.agents/scripts/agent.sh fingerprint <TASK-ID>`.
 
 ### Inside a proofline run
 

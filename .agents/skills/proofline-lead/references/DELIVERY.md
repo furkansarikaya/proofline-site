@@ -105,8 +105,13 @@ with ONE question to the user. It applies to a CODE_DONE run only. A FAILED or B
      check or a refused merge: STOP, no cleanup, report the state.
    - `cleanup <PR>`: checks that the pull request is this delivery's (head commit = HEAD, head and base branch
      as in the summary, head repository owned by the owner of `origin`, so a fork's pull request never counts, the merge step ran for that number) and is merged, then runs `A cleanup <ID>` itself. `merge` checks the same head, branches and that the pr step ran.
+     A426: when the main working tree is clean and on the merged task branch, the cleanup step switches it back to the
+     canonical branch at origin's tip and prints one `switched the main working tree ...` line; otherwise one `note: the main
+     working tree was left ...` line names the reason and the `git switch` command. It also retires the run's local task copy.
 5. Final report, STOP. Without the user's approval nothing is committed; `A cleanup <ID>` is run when the
-   user declines delivery.
+   user declines delivery. After a delivery the final report tells the user to switch branches only when the cleanup printed
+   a `note: the main working tree was left ...` line (quote its command); after a `switched the main working tree ...` line,
+   or when the run had its own worktree, it names no `git switch` (A426).
 
 ## 6. A red CI is a finding: the CI-fix round (A169)
 
@@ -120,8 +125,18 @@ re-run until the test is analysed and fixed at its cause through the CI-fix roun
 question as always). Only a proven infrastructure cause (the log shows it, for example a runner calibration outside its limit
 or a runner that never started) allows one single re-run of that job: first `A ledger-note <ID> "ci-rerun <job>: <the proof>"`,
 then the re-run, and the reason also goes into the completion report you give the user at the end (step 5 of section 5;
-COMPLETION_REPORT.md is already published when the CI round runs). No second re-run: classify again; a code or test cause
+COMPLETION_REPORT.md is already published when the CI round runs). On the tracker the CI result is written by
+`proofline merge` itself (A427), never by your hand: a comment of its own on the run's issue with the pull request, its head
+and `pass`, or `red`/`not known` when it refuses, plus the re-run and the proof of your `ci-rerun` note. No second re-run: classify again; a code or test cause
 is fixed in the round, a repeated infrastructure red is a question to the user.
+
+**A post-delivery QA scenario (A428).** A scenario of the frozen QA plan marked `stage: post-delivery` is observed on this pull
+request (for example the log of a re-run of its CI). `proofline merge` refuses, naming it, until you record what the CI shows:
+`A ledger-note <ID> "post-delivery QA-<n> pass run=<CI run id>: <the log line>"`, or `fail` in place of `pass` when it does not
+hold (that refuses the merge too; the last note of a scenario counts). The line is one whole log line (without the job, step and timestamp
+columns), copied, never written from memory, and is, or starts with, the text the scenario's `expected:` quotes; a pass after a fail names a later run (a re-run keeps its run id, so it never counts after a fail: start a new run of the head). On GitHub the merge checks that the run is on the head it merges and that
+its log has that line. The pr step keeps the scenarios in `.agents/local/deliver/<ID>/POST_DELIVERY` and the branch in `BRANCH`: removing the run or its QA plan before the merge refuses it, and a merge without the merge step is matched by its branch. A re-run the scenario itself
+names (the second run whose log it reads) is part of the scenario, never a retry of a red job. On GitLab and Azure the merge refuses: the user checks and merges.
 
 1. **Open.** `A deliver-step <ID> ci-fix <PR>`. The script refuses unless the pull request is this delivery's open,
    non-draft pull request at HEAD, the `pr` and `merge` steps ran, and a check of that head really failed. It reads the

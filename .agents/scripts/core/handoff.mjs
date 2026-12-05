@@ -15,13 +15,13 @@ import { ProoflineError, fail } from './errors.mjs';
 import { findApproval } from './approvals.mjs';
 import { consumeApproval, requireOpenRun } from './approve.mjs';
 import { dbGuardCheck } from './dbguard.mjs';
-import { hashFile } from './fingerprint.mjs';
+import { hashFile, knowledgeBaseNow } from './fingerprint.mjs';
 import { approvedMeasureTargets, evidenceRepairCovers } from './evidencerepair.mjs';
 import { planTestsWithoutDurationOf } from './testreview.mjs';
 import { ensurePlanningWindow } from './planningattest.mjs';
 import { settleSpecialists } from './specialists.mjs';
 import { recordSurvivors } from './survivors.mjs';
-import { fixRoundsUsed, gateLatestFile, gateStatus, maxFixRounds, notMutatedFinding, testReviewCap, testReviewCapReason, testReviewClock, testReviewMinutesCap, testReviewRounds, patchManifest, reopenedFindings, requiredGates, taskPatchFingerprint, verifyLifecycleGates, verifyMutationOwnership, verifyRequiredGates } from './gates.mjs';
+import { fixRoundsSpent, fixRoundsUsed, gateLatestFile, gateStatus, maxFixRounds, secretsFixRoundsUsed, notMutatedFinding, testReviewCap, testReviewCapReason, testReviewClock, testReviewMinutesCap, testReviewRounds, patchManifest, reopenedFindings, requiredGates, taskPatchFingerprint, verifyLifecycleGates, verifyMutationOwnership, verifyRequiredGates } from './gates.mjs';
 import { git } from './git.mjs';
 import { languageFailText, languageScanFiles } from './language.mjs';
 import { ledgerAppend, verifySeal } from './ledger.mjs';
@@ -265,6 +265,12 @@ function testReviewCapStop(ctx, id, dir) {
   fail(`test review cap reached (${why === 'rounds' ? `${used} rounds, cap ${cap}` : `${mins} minutes, cap ${mcap} minutes`}): REVIEW_TESTS still fails; the question for the user is recorded ('agent.sh questions ${id}')`);
 }
 
+/** A423: the gates that fail on the current content are SECRETS alone (the fix round it opens is a SECRETS round). @param {Context} ctx @param {string} id @param {string} dir */
+function secretsOnlyRound(ctx, id, dir) {
+  const failing = requiredGates(ctx, dir).filter((g) => gateStatus(ctx, dir, id, g) === 'fail');
+  return failing.length > 0 && failing.every((g) => g === 'SECRETS') && reopenedFindings(ctx, dir, id).length === 0;
+}
+
 /** `reopen_for_fix ID` @param {Context} ctx @param {string} id */
 function reopenForFix(ctx, id) {
   const dir = runDir(ctx, id);
@@ -273,8 +279,9 @@ function reopenForFix(ctx, id) {
   for (const g of requiredGates(ctx, dir)) if (gateStatus(ctx, dir, id, g) === 'fail') any = true;
   // B4 (A353): after a terminal reopen the findings recorded before it still count for the unchanged content (no gate is dispatched only to record them again)
   if (!any && reopenedFindings(ctx, dir, id).length === 0) fail('no open gate finding on the current content: nothing to fix, and a run does not return to IMPLEMENTING without one');
-  const used = fixRoundsUsed(ctx, dir); const max = maxFixRounds(ctx, dir);
-  if (!(used <= max)) fail(`fix rounds exhausted (${used} failing rounds, max_fix_rounds ${max}): end the run with 'agent.sh terminate ${id} FAILED' (a refreeze with a new budget needs the user's 'budget' approval)`);
+  // A423 (issue 430 AC-6): the review rounds and the SECRETS rounds each have their bound
+  const spent = fixRoundsSpent(ctx, dir);
+  if (spent.kind !== '') fail(`${spent.text}: end the run with 'agent.sh terminate ${id} FAILED'${spent.kind === 'review' ? " (a refreeze with a new budget needs the user's 'budget' approval)" : ' (SECRETS is never waived)'}`);
   setRunValue(ctx, id, 'handoff', 'implemented_patch_sha256', 'PENDING');
   setRunValue(ctx, id, 'handoff', 'code_done_patch_sha256', 'PENDING');
 }
@@ -441,7 +448,9 @@ export function recordHandoff(ctx, id, phase, reReview = false) {
       else if (current === 'IMPLEMENTING') { /* nothing */ } else if (current === 'IMPLEMENTED') {
         if (!gatesEnforced(ctx, dir)) illegal();
         if (ctx.role !== 'lead') fail('only the lead may reopen implementation after a gate finding (diagnosis comes first)');
-        reopenForFix(ctx, id); detail = `fix_round=${fixRoundsUsed(ctx, dir)}`;
+        reopenForFix(ctx, id);
+        // A423 (issue 430 AC-4): a round that only SECRETS opened is a SECRETS fix round, recorded apart, so the review rounds are not spent on it
+        detail = secretsOnlyRound(ctx, id, dir) ? `secrets_fix_round=${secretsFixRoundsUsed(ctx, dir)}` : `fix_round=${fixRoundsUsed(ctx, dir)}`;
       } else illegal();
       break;
     case 'IMPLEMENTED':
@@ -476,6 +485,8 @@ export function recordHandoff(ctx, id, phase, reReview = false) {
         verifyRequiredGates(ctx, dir, id, 'reuse', 'CODE_DONE blocked');
       }
       setRunValue(ctx, id, 'handoff', 'code_done_patch_sha256', patch);
+      // A424 (issue 429 AC-3): the knowledge documents of the plan scope as the gates passed them; the knowledge step may add to them without making a gate stale
+      if (gatesEnforced(ctx, dir) && current !== 'CODE_DONE') { const kb = knowledgeBaseNow(ctx, dir); const own = new Set(patchManifest(ctx, dir).map((x) => x.slice(0, x.lastIndexOf('|')))); if (kb.length > 0) led(ctx, id, 'knowledge-base', '-', '-', kb.map(([p, n, h]) => `${p}@${n}:${h}${own.has(p) ? ':owned' : ''}`).join(' ')); }
       settleSpecialists(ctx, id, 'clean');   // B2: a window file of a stopped specialist is stale now
       break;
     default: // DONE

@@ -7,7 +7,8 @@ import { statSync } from 'node:fs';
 import * as proc from '../proc.mjs';
 import { bytes } from '../config.mjs';
 import { fail, unsupported } from '../errors.mjs';
-import { baselineFingerprint, hashFile, pathFingerprint } from '../fingerprint.mjs';
+import { baselineFingerprint, hashFile, knowledgeGatedPrefix, pathFingerprint } from '../fingerprint.mjs';
+import { createHash } from 'node:crypto';
 import { git, isAncestor, sortUnique, trackedPaths, untrackedPaths } from '../git.mjs';
 import { verifyLifecycleGates, taskPatchFingerprint } from '../gates.mjs';
 import { boundNames, listNames } from '../ledger.mjs';
@@ -24,6 +25,7 @@ import { asciiLower, expandWords, pathMatches } from '../shellglob.mjs';
 import { taskType } from '../taskfile.mjs';
 import { codexSessionsDir } from '../codexsandbox.mjs';
 import { acceptedPlanHashes } from '../siblingscope.mjs';
+import { stageProblems } from '../postdelivery.mjs';
 
 /** @typedef {import('../context.mjs').Context} Context */
 
@@ -191,7 +193,12 @@ export function knowledgeOwnedPaths(ctx, id) {
       if (changed === '') continue;
       if (knownControlArtifact(ctx, id, changed)) continue;
       if (!inKnowledgeScope(ctx, changed)) continue;
-      if (authorizedPath(maps, changed)) continue;
+      if (authorizedPath(maps, changed)) {
+        // A424 (issue 429 AC-3): a plan-scope knowledge document the knowledge step only ADDED to (its gated base unchanged at the start) is a page of that step
+        const kp = knowledgeGatedPrefix(ctx, dir, changed);
+        if (kp !== null && createHash('sha256').update(kp).digest('hex') !== pathFingerprint(ctx, changed)) out.push(changed);
+        continue;
+      }
       const prior = baselineFingerprint(ctx, type, changed, dir);
       // a path that cannot be baselined (a symlink, a nested git directory, a submodule) fails the whole command, as the shell's pipeline does under set -e
       const current = pathFingerprint(ctx, changed);
@@ -382,6 +389,9 @@ export function verifyQaPlanBound(ctx, id) {
     return !ok;
   });
   if (missing.length) fail(`QA_PLAN.md has no invalid-input scenario for the entry point(s) of PLAN.md ## Contracts: ${commaJoin(missing)}. Add an adversarial scenario '- QA-<n> (AC-<k>) [invalid-input]: ...' that names each entry point in its title, input or expected line, with an input the server must reject (A162)`);
+  // A428 (issue 422 AC-5): a scenario is checked after delivery only when every criterion it covers names the delivery pull request as the place it is observed
+  const stage = stageProblems(qaLines.join('\n'), fileText(ctx, `${dir}/TASK.md`) ?? '');
+  if (stage.length) fail(`QA_PLAN.md marks a scenario post-delivery that cannot be: ${stage.join('; ')}. Remove the 'stage:' line so the scenario runs before delivery, or write the criterion so it names the delivery pull request (A428)`);
 }
 
 /** @param {Context} ctx @param {string[]} args */

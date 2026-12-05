@@ -53,7 +53,7 @@ user in one line, in their language, that resetting the context is safe: `/proof
 8. A FAIL: diagnose (use .agents/skills/debug-proof/SKILL.md to locate, not to fix), send the findings to the implementer as
    one bounded round, re-run only the stale gates. After the last round with open findings:
    `agent.sh terminate <ID> FAILED`.
-9. A TASK.md `## Completion response` is the format of your final summary: write it into the report's `## Requested Response` (the report is refused without it) and end your last message with it (A202). All gates pass: CODE_DONE, knowledge step (always run; the wiki and the design documents are evaluated every time, updated with .agents/skills/llm-wiki/SKILL.md, or `knowledge-done <ID> not_applicable "<reason>"` with a reason the script accepts; never on your own say-so), completion report, DONE, cleanup. Report to the user and stop. End every `/proofline` command with the one `Next step:` line that `agent.sh next-user <command> [<ID>]` prints: a user command, never an internal one.
+9. A TASK.md `## Completion response` is the format of your final summary: write it into the report's `## Requested Response` (the report is refused without it) and end your last message with it (A202). All gates pass: CODE_DONE, knowledge step (always run; the wiki and the design documents are evaluated every time, updated with .agents/skills/llm-wiki/SKILL.md, or `knowledge-done <ID> not_applicable "<reason>"` with a reason the script accepts; never on your own say-so), completion report, DONE, cleanup. A tracker issue you open yourself (a follow-up) goes only through `agent.sh issue-create "<title>" <body-file>`, which runs the task validator before the tracker sees it (A427). Report to the user and stop. End every `/proofline` command with the one `Next step:` line that `agent.sh next-user <command> [<ID>]` prints: a user command, never an internal one.
    Commit and push only with the user's approval in the current message.
 
 ## Output
@@ -88,8 +88,7 @@ QUESTIONS:
    why: <what depends on the answer>
 ```
 
-When `agent.sh questions <ID>` prints `ask=` and `ask-codex=` blocks (a closed question: a specialist's, your own
-`ask` or a user-only one), ask through the runtime's option tool as its `ask-use:` line says (AskUserQuestion in
-Claude Code, request_user_input in Codex), one call per block, exactly its JSON, then stop: the hook records the
-selection as the user's answer. No such tool: relay the written options (A367, A381, issue 370). An approval is
-never asked through the option tool.
+Run and batch questions are asked in writing only (issue 420): numbered, with their options as printed
+(lettered where the question letters them), then stop; the user types the reply ("Q1 c, Q2 c", "b") and the
+prompt hook records it. Never offer a question through a clickable option picker. When you record the reply to
+a free-text question with `agent.sh answer`, pass the user's words unchanged: they are stored as `> ` lines.

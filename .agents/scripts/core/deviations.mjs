@@ -3,7 +3,7 @@
 // --reason TEXT`); the control plane writes the question itself: one numbered question, a `DEVIATION:` line per finding with the finding's STABLE KEY (gates.mjs
 // findingWaiverKey: gate, focus, file, the content of the finding's line and its place among equal lines; never the reviewer's wording or the id), the reason and the three
 // options "accept deviations" | "widen the task" | "stop". Its sealed `ask` row carries `deviations=<n>` (a question the lead wrote with plain `ask` never does), and the
-// user's answer, recorded only from the message the prompt hook hands over (or the option UI), carries `choice=accept-deviations` on its sealed `answer` row.
+// user's answer, recorded only from the message the prompt hook hands over, carries `choice=accept-deviations` on its sealed `answer` row.
 // A later finding is covered (`deviationCover`) only when: the gate is not SECRETS or SECURITY; it has a key; the question file still hashes to its `ask` row; the LAST answer
 // row of that question is the user's and chose to accept; a DEVIATION line names the same gate and key; and the record holds no more findings with that key than the question
 // listed. Then `agent.sh waive <ID> <FINDING-ID>` writes the waiver without a new approval request: its approval is the user's answer file and its reason the question's reason.
@@ -20,6 +20,7 @@ import { requireRun, runDir } from './runs.mjs';
 import { designDocPaths } from './scope.mjs';
 import { requireLead, requireOpenRun, waiveCanon, waiveTarget } from './approve.mjs';
 import { askQuestion } from './questions.mjs';
+import { findingRuleId } from './findingrules.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -45,6 +46,8 @@ export function askDeviationsCommand(ctx, id, args) {
   for (const f0 of [...new Set(fids)]) {
     const fid = waiveCanon(ctx, id, f0);
     const rec = waiveTarget(ctx, id, fid);
+    // A424 review round 2: a row filed as rule: security is asked by name every round, never accepted as a deviation
+    if (ruleOf(ctx, rec, fid) === 'security') fail(`${fid} is filed as rule: security: it is never a known deviation; ask for its waiver by name ('agent.sh request-approval ${id} waive:${fid}')`);
     const key = findingWaiverKey(ctx, rec, fid);
     const gate = gateField(ctx, rec, 'gate');
     if (key === '') fail(`${fid} has no stable key (its location is not a line of a file), so a later finding cannot be tied to it: ask for its waiver by name ('agent.sh request-approval ${id} waive:${fid}')`);
@@ -107,6 +110,8 @@ export function acceptedDeviations(ctx, dir) {
 export function deviationCover(ctx, dir, rec, finding) {
   const gate = gateField(ctx, rec, 'gate');
   if (gate === 'SECRETS' || gate === 'SECURITY' || !blockingFindingIds(ctx, rec).includes(finding)) return null;
+  // A424 review round 2: a row filed as rule: security is never covered, not by a finding key and not by an accepted design line
+  if (ruleOf(ctx, rec, finding) === 'security') return null;
   const key = findingWaiverKey(ctx, rec, finding);
   if (key !== '') {
     const here = blockingFindingIds(ctx, rec).filter((x) => findingWaiverKey(ctx, rec, x) === key).length;
@@ -125,6 +130,11 @@ export function deviationCover(ctx, dir, rec, finding) {
     if (n > 0 && hereD <= n) return { question: d.question, answer: d.answer, reason: d.reason };
   }
   return null;
+}
+
+/** The rule id (A424) of finding FID of the gate record REC ('' when none). @param {Context} ctx @param {string} rec @param {string} fid */
+function ruleOf(ctx, rec, fid) {
+  return findingRuleId((findingRows(ctx, rec).find((r) => r.split('|')[0] === fid) ?? '').split('|').slice(4).join('|')).id;
 }
 
 // ---- A417 (issue 410 AC-6): the design lines a plan cannot meet, asked with the plan approval -----------------------------------------------------------------
