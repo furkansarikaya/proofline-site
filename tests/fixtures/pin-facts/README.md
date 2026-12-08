@@ -5,7 +5,7 @@ Version **0.0.100** is written here on purpose; the site never reads it. A span 
 ## Status
 
 Version **0.0.100**: full scope. It is not yet proven on real projects. Results are recorded in `tests/e2e`.
-Codex as implementer is supported (real use, 2026-10-23 to 25); other Codex roles are not yet verified in real use.
+Codex in real use: implementer (2026-10-23 to 25), reviewer plan, rules, tests (2026-11-29 to 30); security reviewer ran 2026-11-29 to 30, recorded only BLOCKED results; others not yet tried ([records](tests/e2e/README.md#codex-roles-in-real-use)).
 
 ## Install
 

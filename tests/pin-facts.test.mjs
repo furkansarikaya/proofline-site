@@ -18,7 +18,9 @@ const FIXTURES = join(here, 'fixtures', 'pin-facts');
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 const PAGES = { readme: 'README.md', proof: 'docs/proof.md', workflow: 'docs/concepts/workflow.md' };
 const SENTENCE = 'It is not yet proven on real projects.';
-const CODEX = 'Codex as implementer is supported (real use, 2026-10-23 to 25); other Codex roles are not yet verified in real use.';
+const CODEX = 'Codex in real use: implementer (2026-10-23 to 25), reviewer plan, rules, tests (2026-11-29 to 30); security reviewer ran 2026-11-29 to 30, recorded only BLOCKED results; others not yet tried.';
+// The sentence as the README writes it: the same words and a link to the records before the final period.
+const CODEX_README = 'Codex in real use: implementer (2026-10-23 to 25), reviewer plan, rules, tests (2026-11-29 to 30); security reviewer ran 2026-11-29 to 30, recorded only BLOCKED results; others not yet tried ([records](tests/e2e/README.md#codex-roles-in-real-use)).';
 
 const fixture = (rel) => readFileSync(join(FIXTURES, rel), 'utf8');
 
@@ -121,14 +123,14 @@ describe('pin facts of the README Status section (AC-4, AC-5)', () => {
 
   it('the Codex sentence is returned whole and a missing or reworded one throws naming README.md', () => {
     assert.equal(run().codex_sentence, CODEX);
-    rejects({ readme: swap(CODEX, 'Codex is mentioned.') }, 'README.md', 'Codex as implementer is supported');
-    rejects({ readme: swap('other Codex roles are not yet verified in real use.', 'other Codex roles are verified.') }, 'README.md', 'Codex as implementer is supported');
+    rejects({ readme: swap(CODEX_README, 'Codex is mentioned.') }, 'README.md', 'Codex in real use');
+    rejects({ readme: swap('others not yet tried', 'others verified') }, 'README.md', 'Codex in real use');
   });
 
   it('both sentences are found on collapsed text when they are split over lines', () => {
     const split = (text) => text
       .replace(SENTENCE, 'It is not yet proven on real\nprojects.')
-      .replace(CODEX, 'Codex as implementer is supported (real use,\n2026-10-23  to 25);  \nother Codex roles are not yet verified in real use.');
+      .replace(CODEX_README, 'Codex in real use: implementer (2026-10-23 to 25),\nreviewer plan, rules, tests  (2026-11-29 to 30);  \nsecurity reviewer ran 2026-11-29 to 30, recorded only BLOCKED results; others not yet tried ([records](tests/e2e/README.md#codex-roles-in-real-use)).');
     const facts = run({ readme: split });
     assert.equal(facts.not_proven_sentence, SENTENCE);
     assert.equal(facts.codex_sentence, CODEX);
@@ -309,13 +311,16 @@ describe('pin and determinism (AC-11, AC-13)', () => {
     const facts = run({ readme: swap('2026-10-23 to 25', '2027-01-01 to 02') });
     assert.equal(facts.codex_sentence, changed);
     const collapsed = fixture('README.md').replace(/\s+/g, ' ');
-    for (const sentence of [facts.not_proven_sentence, run().codex_sentence]) assert.ok(collapsed.includes(sentence));
+    assert.ok(collapsed.includes(facts.not_proven_sentence));
+    // The Codex sentence is the README text up to its link to the records, then the final period.
+    const codex = run().codex_sentence;
+    assert.ok(collapsed.includes(codex.slice(0, -1)) && codex.endsWith('.'));
     // Removing any single fact throws; none is replaced by an empty string, a null or a warning.
     const removals = [
       ['docs/proof.md', { proof: swap('Figures were taken', 'Numbers were taken') }],
       ['docs/proof.md', { proof: swap('## What this does not prove', '## Nothing') }],
       ['README.md', { readme: swap(SENTENCE, '') }],
-      ['README.md', { readme: swap(CODEX, '') }],
+      ['README.md', { readme: swap(CODEX_README, '') }],
       ['README.md', { readme: swap('## Install', '## Setup') }],
       ['docs/concepts/workflow.md', { workflow: swap('**Review:**', '**Look:**') }],
     ];
@@ -417,7 +422,7 @@ const STATUS_TEXT = `${SENTENCE}\n${CODEX}`;
 const README_ERR = {
   status: 'README.md: heading not found: ## Status',
   sentence: `README.md: sentence not found in the section "## Status": ${SENTENCE}`,
-  codex: 'README.md: sentence not found in the section "## Status": Codex as implementer is supported \\([^)]*\\); other Codex roles are not yet verified in real use\\.',
+  codex: 'README.md: sentence not found in the section "## Status": Codex in real use: [^;]*; [^;]*; others not yet tried(?: \\(\\[[^\\]]*\\]\\([^)]*\\)\\))?\\.',
   install: 'README.md: heading not found: ## Install',
   supports: 'README.md: heading not found: ## What it supports (after the heading ## Install)',
 };
@@ -445,7 +450,7 @@ err('RR-01', 'a longer heading text is no Status heading', readme({ head: '## St
 err('RR-01', 'the text is compared with the case', readme({ head: '## status' }), README_ERR.status);
 err('RR-01', 'a heading inside a fence is no heading', readme({ head: '## Condition', before: `${F}text\n## Status\n${STATUS_TEXT}\n${F}\n\n` }), README_ERR.status);
 val('RR-01', 'a closing hash sequence and three spaces of indentation are allowed', readme({ head: '   ## Status ##' }), sentence, SENTENCE);
-val('RR-01', 'the first Status heading is the one read', readme({ tail: `## What it supports\n\nText.\n\n## Status\n\n${SENTENCE}\nCodex as implementer is supported (second); other Codex roles are not yet verified in real use.\n` }), codex, CODEX);
+val('RR-01', 'the first Status heading is the one read', readme({ tail: `## What it supports\n\nText.\n\n## Status\n\n${SENTENCE}\nCodex in real use: second; part; others not yet tried.\n` }), codex, CODEX);
 
 // RR-02: the text of the Status section
 val('RR-02', 'the sentence on the line right after the heading is read (no blank line)', readme({ status: `${STATUS_TEXT}\n\n` }), sentence, SENTENCE);
@@ -469,13 +474,14 @@ err('RR-03', 'the sentence in another section does not count', readme({ status: 
 val('RR-04', 'the sentence is returned whole', readme(), codex, CODEX);
 err('RR-04', 'a missing sentence throws the page and the pattern', readme({ status: `\n${SENTENCE}\n\n` }), README_ERR.codex);
 err('RR-04', 'the sentence in another section does not count', readme({ status: `\n${SENTENCE}\n\n`, install: `\n${CODEX}\n\n` }), README_ERR.codex);
-val('RR-04', 'an empty parenthesis is allowed', readme({ status: `\n${SENTENCE}\nCodex as implementer is supported (); other Codex roles are not yet verified in real use.\n\n` }), codex, 'Codex as implementer is supported (); other Codex roles are not yet verified in real use.');
-val('RR-04', 'a parenthesis over a line break is read on the collapsed text', readme({ status: `\n${SENTENCE}\nCodex as implementer is supported (real use,\n   2026); other Codex roles are not yet verified in real use.\n\n` }), codex, 'Codex as implementer is supported (real use, 2026); other Codex roles are not yet verified in real use.');
-err('RR-04', 'a closing parenthesis inside the parenthesis ends it', readme({ status: `\n${SENTENCE}\nCodex as implementer is supported (real (use)); other Codex roles are not yet verified in real use.\n\n` }), README_ERR.codex);
-err('RR-04', 'the parenthesis is needed', readme({ status: `\n${SENTENCE}\nCodex as implementer is supported; other Codex roles are not yet verified in real use.\n\n` }), README_ERR.codex);
-err('RR-04', 'the semicolon is needed', readme({ status: `\n${SENTENCE}\nCodex as implementer is supported (real use), other Codex roles are not yet verified in real use.\n\n` }), README_ERR.codex);
-err('RR-04', 'the final period is needed and is a period', readme({ status: `\n${SENTENCE}\nCodex as implementer is supported (real use); other Codex roles are not yet verified in real use!\n\n` }), README_ERR.codex);
-err('RR-04', 'the sentence is compared with the case', readme({ status: `\n${SENTENCE}\ncodex as implementer is supported (real use); other Codex roles are not yet verified in real use.\n\n` }), README_ERR.codex);
+val('RR-04', 'the link to the records before the final period is dropped', readme({ status: `\n${SENTENCE}\n${CODEX_README}\n\n` }), codex, CODEX);
+val('RR-04', 'the sentence without the link is returned as it is', readme({ status: `\n${SENTENCE}\nCodex in real use: a; b; others not yet tried.\n\n` }), codex, 'Codex in real use: a; b; others not yet tried.');
+val('RR-04', 'a sentence over line breaks is read on the collapsed text', readme({ status: `\n${SENTENCE}\nCodex in real use: implementer (2026-10-23 to 25),\n   reviewer; security reviewer ran; others\nnot yet tried ([records](x.md#y)).\n\n` }), codex, 'Codex in real use: implementer (2026-10-23 to 25), reviewer; security reviewer ran; others not yet tried.');
+err('RR-04', 'the three parts separated by semicolons are needed', readme({ status: `\n${SENTENCE}\nCodex in real use: implementer; others not yet tried.\n\n` }), README_ERR.codex);
+err('RR-04', 'the closing words are needed', readme({ status: `\n${SENTENCE}\nCodex in real use: a; b; others verified.\n\n` }), README_ERR.codex);
+err('RR-04', 'the final period is needed and is a period', readme({ status: `\n${SENTENCE}\nCodex in real use: a; b; others not yet tried!\n\n` }), README_ERR.codex);
+err('RR-04', 'the sentence is compared with the case', readme({ status: `\n${SENTENCE}\ncodex in real use: a; b; others not yet tried.\n\n` }), README_ERR.codex);
+err('RR-04', 'a link that is not a markdown link breaks the sentence', readme({ status: `\n${SENTENCE}\nCodex in real use: a; b; others not yet tried (records).\n\n` }), README_ERR.codex);
 val('RR-04', 'text around the sentence on its line is not returned', readme({ status: `\n${SENTENCE}\nNote. ${CODEX} More.\n\n` }), codex, CODEX);
 
 // RR-05: the Install heading

@@ -42,9 +42,9 @@ const CODEX = ['git clone https://github.com/furkansarikaya/proofline', 'node pr
 const BOTH = 'proofline init --role implementer=codex';
 const HEADINGS = { en: ['Claude Code', 'Codex', 'Both together'], tr: ['Claude Code', 'Codex', 'İkisi birlikte'] };
 const LINK_TEXT = { en: 'Get started', tr: 'Başlarken' };
-const TR_SENTENCE = 'Codex, implementer olarak desteklenir; diğer Codex rolleri gerçek kullanımda henüz doğrulanmadı.';
+const TR_SENTENCE = "Codex gerçek kullanımda: implementer (23–25 Ekim 2026), plan, kural ve test odaklı reviewer (29–30 Kasım 2026); security reviewer 29–30 Kasım 2026'da çalıştı ve yalnızca BLOCKED sonuç kaydetti; diğer roller henüz denenmedi.";
 // The pattern of the pin facts reader for the Codex sentence, as it appears in its error message.
-const PATTERN = String.raw`Codex as implementer is supported \([^)]*\); other Codex roles are not yet verified in real use\.`;
+const PATTERN = String.raw`Codex in real use: [^;]*; [^;]*; others not yet tried(?: \(\[[^\]]*\]\([^)]*\)\))?\.`;
 const NOT_FOUND = 'README.md: sentence not found in the section "## Status": ';
 const RANGE = 'README.md between "## Install" and "## What it supports"';
 const FIXTURE_COMMIT = '0123456789abcdef0123456789abcdef01234567';
@@ -58,7 +58,7 @@ const PAGE_FILE = { en: 'src/pages/claude-code-and-codex/index.astro', tr: 'src/
 const COMPONENT = 'src/components/marketing/AgentsPage.astro';
 // The record the trust pages quote (TASK-055): the A293 sentence that src/lib/trust.ts looks for in docs/proof.md.
 const TRUST_CASE_RECORD = '- **A293 (review and security roles never push):** four security rounds found bypasses. The result is stated as a tripwire for honest mistakes, not a boundary against a determined agent; the real boundaries are named (branch protection and the git pre-push hook).';
-const OTHER_DATES ='(real use, 2026-11-01 to 02)';
+const OTHER_DATES = 'implementer (2026-11-01 to 02)';
 
 const squash = (text) => text.replace(/\s+/g, ' ').trim();
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
@@ -338,9 +338,9 @@ before(async () => {
   // The fixture roots: the launch README in the shape of the pin, with one thing changed in each of them.
   const englishText = read(CONTENT_FILE.en);
   roots.good = fixtureRoot({ english: englishText });
-  roots.other = fixtureRoot({ english: englishText, readmeReplace: ['(real use, 2026-10-23 to 25)', OTHER_DATES] });
+  roots.other = fixtureRoot({ english: englishText, readmeReplace: ['implementer (2026-10-23 to 25)', OTHER_DATES] });
   roots.otherCommit = fixtureRoot({ english: englishText, commit: OTHER_COMMIT });
-  roots.noSentence = fixtureRoot({ english: englishText, readmeWithout: 'other Codex roles are not yet verified' });
+  roots.noSentence = fixtureRoot({ english: englishText, readmeWithout: 'others not yet tried' });
   roots.noNotProven = fixtureRoot({ english: englishText, readmeWithout: 'It is not yet proven on real projects.' });
   roots.noStatus = fixtureRoot({ english: englishText, readmeWithout: '## Status' });
   roots.badClone = fixtureRoot({ english: englishText, readmeWithout: 'git clone ' });
@@ -353,7 +353,7 @@ before(async () => {
 
   // The builds come before the Vite server opens: time spent after it opens is counted into the duration of the first test by the runner.
   // Two builds of the whole site from fixture roots: the README holds the Codex sentence, or it does not.
-  for (const [name, options] of [['withSentence', { english: englishText }], ['withoutSentence', { english: englishText, readmeWithout: 'other Codex roles are not yet verified' }]]) {
+  for (const [name, options] of [['withSentence', { english: englishText }], ['withoutSentence', { english: englishText, readmeWithout: 'others not yet tried' }]]) {
     const dir = buildableRoot(options);
     siteBuilds[name] = { dir, outDir: join(dir, 'dist'), ...astroBuild(dir, join(dir, 'dist')) };
   }
@@ -578,7 +578,7 @@ it('agents page: each page links to its get-started page and the target exists i
 
 it('agents page: the English page shows the codex sentence of the pin facts word for word and a fixture archive with another sentence shows the other', async () => {
   const quote = ($) => $('.home-limits [lang="en"]').toArray().map((el) => squash($(el).text()));
-  assert.ok(realFacts.codex_sentence.startsWith('Codex as implementer is supported'), 'the pin holds the Codex sentence');
+  assert.ok(realFacts.codex_sentence.startsWith('Codex in real use: '), 'the pin holds the Codex sentence');
   // The built page: the sentence of the pinned README, whole, once, in an element with lang="en".
   const $ = page('en');
   assert.deepEqual(quote($), [realFacts.codex_sentence], 'the built page shows the pinned sentence in an English element');
@@ -670,7 +670,7 @@ it('agents page: the Codex limit links its source, the README Status section at 
 
 it('agents page: the content files hold no typed copy of the codex sentence', () => {
   const sentences = [realFacts.codex_sentence, fixtureFacts.codex_sentence, otherFacts.codex_sentence];
-  const fragments = ['other Codex roles are not yet verified', 'Codex as implementer is supported', 'not yet verified', 'verified in real use'];
+  const fragments = ['others not yet tried', 'Codex in real use', 'not yet tried', 'recorded only BLOCKED results'];
   const files = [CONTENT_FILE.en, CONTENT_FILE.tr, 'src/lib/agents.ts', COMPONENT, PAGE_FILE.en, PAGE_FILE.tr];
   for (const rel of files) {
     const text = squash(read(rel));
@@ -682,7 +682,7 @@ it('agents page: the content files hold no typed copy of the codex sentence', ()
   assert.deepEqual(leaves(frontmatterOf('tr')).filter((key) => !key.startsWith('translatedFrom')).sort(), [...TEXT_KEYS, ...TURKISH_KEYS].sort(), 'the Turkish file adds the translation keys and nothing else');
   for (const lang of ['en', 'tr']) {
     for (const key of leaves(frontmatterOf(lang)).filter((leaf) => !leaf.startsWith('translatedFrom'))) {
-      assert.doesNotMatch(get(frontmatterOf(lang), key), /implementer is supported|roles are not yet/i, `${lang} ${key} does not hold the sentence`);
+      assert.doesNotMatch(get(frontmatterOf(lang), key), /Codex in real use|others not yet tried/i, `${lang} ${key} does not hold the sentence`);
     }
   }
   // The source of the sentence on the page is the pin facts: the component reads the field by its name.
@@ -744,7 +744,7 @@ it('agents page: a build with the codex sentence missing exits non-zero', () => 
 
 it('agents page: the Turkish page shows the Turkish limit sentence and the English sentence only inside an English element', () => {
   assert.equal(frontmatterOf('tr').limit.translation, TR_SENTENCE, 'the content file holds the hand translation of the task context');
-  for (const word of ['Codex', 'implementer', 'doğrulanmadı']) assert.ok(TR_SENTENCE.includes(word), `the Turkish sentence holds ${word}`);
+  for (const word of ['Codex', 'implementer', 'denenmedi']) assert.ok(TR_SENTENCE.includes(word), `the Turkish sentence holds ${word}`);
   for (const { label, lang, $, facts } of forms().filter((form) => form.lang === 'tr')) {
     const limit = $('main .home-limits');
     assert.equal(limit.length, 1, `${label}: one limit element`);
@@ -762,12 +762,12 @@ it('agents page: the Turkish page shows the Turkish limit sentence and the Engli
     // Without the English elements neither the sentence nor any of its words remain.
     const withoutEnglish = textWithout($, '[lang="en"]');
     assert.equal(withoutEnglish.includes(facts.codex_sentence), false, `${label}: no English sentence outside an English element`);
-    assert.doesNotMatch(withoutEnglish, /not yet verified|is supported|real use/, `${label}: no English part of the sentence outside an English element`);
+    assert.doesNotMatch(withoutEnglish, /not yet tried|recorded only|real use/, `${label}: no English part of the sentence outside an English element`);
     assert.ok(withoutEnglish.includes(TR_SENTENCE), `${label}: the Turkish sentence stays when the English elements are removed`);
     assert.equal(lang, 'tr');
   }
   // The English page carries no Turkish sentence.
-  assert.equal(squash(page('en')('body').text()).includes('doğrulanmadı'), false, 'the English page holds no Turkish sentence');
+  assert.equal(squash(page('en')('body').text()).includes('denenmedi'), false, 'the English page holds no Turkish sentence');
   assert.equal(page('en')('main .home-limits').children('p').length, 2, 'the English limit is the one sentence of the README and the paragraph of its source link');
 });
 
@@ -936,9 +936,7 @@ it('agents page: no sentence outside the Codex limit claims Codex is verified fo
   // The scan is proved on strings first: each claim form is found, and the page prose passes.
   for (const claim of CLAIM_FORMS) assert.ok(claimsIn(claim).length >= 1, `the scan finds: ${claim}`);
   for (const prose of ['Clone the repository, then run the Codex installer.', 'Repoyu klonlayın, sonra Codex installer\'ını çalıştırın.', 'Run a role on another runtime with proofline init in your project.', 'Bir rolü başka bir runtime\'da çalıştırmak için projenizde komutunu kullanın.']) assert.deepEqual(claimsIn(prose), [], `the scan passes: ${prose}`);
-  // The limit sentence of the README and its translation are claims by themselves: that is why the scan runs on the page without the limit, and why the limit alone may hold them.
-  assert.ok(claimsIn(realFacts.codex_sentence).length >= 1, 'the quoted sentence holds claim words');
-  assert.ok(claimsIn(fixtureFacts.codex_sentence).length >= 1, 'the fixture sentence holds claim words');
+  // The translation of the limit holds claim words by itself (the README sentence, since v0.0.253 a record of real use, holds none): that is why the scan runs on the page without the limit, and why the limit alone may hold them.
   assert.ok(claimsIn(TR_SENTENCE).length >= 1, 'the Turkish sentence holds claim words');
   // A page loaded as a fragment has no body: the scan of the copy below must read a body that holds the page.
   assert.equal(squash(load('<p>Codex is verified.</p>', null, false)('body').text()), '', 'a fragment copy has no body text, so the copy of the page is loaded as a document');
@@ -965,12 +963,12 @@ it('agents page: no sentence outside the Codex limit claims Codex is verified fo
     }
     assert.ok(body.includes('Codex'), `${label}: the scanned body holds the Codex heading`);
     assert.equal(body.includes(facts.codex_sentence), false, `${label}: the scanned body holds no quoted sentence`);
-    assert.equal(body.includes('doğrulanmadı') || body.includes('not yet verified'), false, `${label}: the scanned body holds no limit text of either language`);
+    assert.equal(body.includes('denenmedi') || body.includes('not yet tried'), false, `${label}: the scanned body holds no limit text of either language`);
     assert.ok(scanned.some((text) => text === copy('title').text() && text.includes(H1[lang])), `${label}: the scanned texts hold the title`);
     assert.ok(scanned.includes(content.description), `${label}: the scanned texts hold the description`);
     for (const text of scanned) assert.deepEqual(claimsIn(text), [], `${label}: no claim outside the limit, near "${claimAt(text)}"`);
     // The same texts of the page with the limit in it: the claim words are there, so the limit is the only place that holds them.
-    assert.ok(claimsIn(squash($('body').text())).length >= 1, `${label}: the page with the limit holds the claim words of the limit`);
+    if (lang === 'tr') assert.ok(claimsIn(squash($('body').text())).length >= 1, `${label}: the page with the limit holds the claim words of the limit`);
     for (const text of everyText($).slice(0, -2)) assert.deepEqual(claimsIn(text), [], `${label}: no claim in the head or an attribute, near "${claimAt(text)}"`);
     // The content files carry none, key by key.
     for (const key of keysOf(lang).filter((k) => k !== 'limit.translation')) assert.deepEqual(claimsIn(get(frontmatterOf(lang), key)), [], `${lang} ${key}: no claim`);

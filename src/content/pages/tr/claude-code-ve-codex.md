@@ -19,5 +19,5 @@ start:
 limit:
   source: "Kaynak: README, Durum bölümü"
   original: "README'deki İngilizce özgün cümle:"
-  translation: "Codex, implementer olarak desteklenir; diğer Codex rolleri gerçek kullanımda henüz doğrulanmadı."
+  translation: "Codex gerçek kullanımda: implementer (23–25 Ekim 2026), plan, kural ve test odaklı reviewer (29–30 Kasım 2026); security reviewer 29–30 Kasım 2026'da çalıştı ve yalnızca BLOCKED sonuç kaydetti; diğer roller henüz denenmedi."
 ---

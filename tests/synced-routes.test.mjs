@@ -273,11 +273,11 @@ describe('synced pages', () => {
     // a pin without a tag names the first 7 characters of the commit (TASK-053, AC-7)
     const dir = realProject();
     put(join(dir, 'sync', 'pin.json'), `${JSON.stringify({ commit: pin.commit, tag: null })}\n`);
-    assert.ok(pin.commit.startsWith('b6d7f0f'), 'the candidate pin starts with b6d7f0f');
+    const short = pin.commit.slice(0, 7);
     const untagged = build(dir);
     assert.equal(untagged.status, 0, `the build with a null tag exits 0: ${untagged.output.slice(-600)}`);
     for (const path of englishPages) {
-      assert.equal(htmlOf(untagged.out, siteAddress(path))('h1').next().text(), 'Taken from proofline b6d7f0f',`${siteAddress(path)}: the short commit stands in for the tag`);
+      assert.equal(htmlOf(untagged.out, siteAddress(path))('h1').next().text(), `Taken from proofline ${short}`,`${siteAddress(path)}: the short commit stands in for the tag`);
     }
   });
 
