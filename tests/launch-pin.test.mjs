@@ -1,4 +1,4 @@
-// TASK-043: the launch pin check. The pin is proofline tag v0.0.173 (commit b6d7f0f...), the committed lock describes that commit,
+// TASK-043: the launch pin check. The pin is proofline tag v0.0.253 (commit e2a53be..., synced after the launch tag v0.0.173), the committed lock describes that commit,
 // and the README at the pin (tests/fixtures/launch/README.pin.md, a byte copy) has no "(5 minutes)" suffix on a heading and one
 // Version line in each place that states it. Every test reads committed files only: no network and no .cache/ folder.
 import { after, describe, it } from 'node:test';
@@ -18,13 +18,13 @@ const ROOT = join(here, '..');
 const LAUNCH_README = join(here, 'fixtures', 'launch', 'README.pin.md');
 const PIN_FACTS_FIXTURES = join(here, 'fixtures', 'pin-facts');
 
-const COMMIT = 'b6d7f0ffc0e4177bbcbf8b135f1bc607b94823dd';
-const TAG = 'v0.0.173';
+const COMMIT = 'e2a53becbdca3569c17dc307341f5e38010c4584';
+const TAG = 'v0.0.253';
 const CANDIDATE = '457729b31481a8a1915c06ec3bddd57b549f0194';
-const README_BLOB = '5352cae2d2458df885eb87f49d11beef13ca667e';
-const README_SHA256 = '8f3e3011d3c75a112288e31c9698e11289d640610229798a86c60c4d91d5c9ce';
+const README_BLOB = '1d9bf776349df0f8ac3ebd8fc1129620a20cecd4';
+const README_SHA256 = '0ada32f751b6ee02972b364b22e0a7794a55232f45448a703bfa11f14ec4f6a4';
 const SENTENCE = 'It is not yet proven on real projects.';
-const CODEX = 'Codex as implementer is supported (real use, 2026-10-23 to 25); other Codex roles are not yet verified in real use.';
+const CODEX = 'Codex in real use: implementer (2026-10-23 to 25), reviewer plan, rules, tests (2026-11-29 to 30); security reviewer ran 2026-11-29 to 30, recorded only BLOCKED results; others not yet tried.';
 
 const readJson = (rel) => JSON.parse(readFileSync(join(ROOT, rel), 'utf8'));
 const readme = () => readFileSync(LAUNCH_README);

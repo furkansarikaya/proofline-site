@@ -14,7 +14,9 @@ const WORKFLOW = 'docs/concepts/workflow.md';
 
 const FIGURES = /Figures\s+were\s+taken\s+on\s+(\d{4}-\d{2}-\d{2})\s+at\s+proofline\s+(\d+\.\d+\.\d+)/;
 const NOT_PROVEN = 'It is not yet proven on real projects.';
-const CODEX = /Codex as implementer is supported \([^)]*\); other Codex roles are not yet verified in real use\./;
+const CODEX = /Codex in real use: [^;]*; [^;]*; others not yet tried(?: \(\[[^\]]*\]\([^)]*\)\))?\./;
+// The README ends the sentence with a link to its records, `([records](...))`; the page shows the sentence without it.
+const CODEX_LINK = / \(\[[^\]]*\]\([^)]*\)\)(?=\.$)/;
 const DOES_NOT_PROVE = 'What this does not prove';
 const LABEL = /^\*\*[^*\n]+:\*\*/;
 const LIST_ITEM = /^ {0,3}[-*+] +/;
@@ -149,7 +151,7 @@ function readReadme(doc) {
     } else prose.push(kind === 'text' ? doc.lines[i] : '');
   }
   const spans = prose.join('\n').split(/\n[ \t]*\n/).flatMap(codeSpans);
-  return { not_proven_sentence: text.slice(at, at + NOT_PROVEN.length), codex_sentence: codex[0], readme_commands: commands, readme_inline_spans: spans };
+  return { not_proven_sentence: text.slice(at, at + NOT_PROVEN.length), codex_sentence: codex[0].replace(CODEX_LINK, ''), readme_commands: commands, readme_inline_spans: spans };
 }
 
 /** The five items of the first `text` block of the Real output section, as the unaltered source lines. */
