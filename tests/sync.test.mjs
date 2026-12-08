@@ -24,7 +24,6 @@ after(removeTempDirs);
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 const OTHER = '89abcdef0123456789abcdef0123456789abcdef';
-const LAUNCH = 'b6d7f0ffc0e4177bbcbf8b135f1bc607b94823dd';
 const ZERO40 = '0'.repeat(40);
 const ZERO64 = '0'.repeat(64);
 const byPath = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -232,13 +231,15 @@ function editLock(dir, edit) {
 // ---------- tests ----------
 
 describe('sync pin', () => {
-  it('sync/pin.json holds exactly the launch pin', () => {
+  it('sync/pin.json holds a full commit and a release tag, and sync/lock.json describes that commit', () => {
     const file = join(repo, 'sync', 'pin.json');
     assert.ok(existsSync(file), 'sync/pin.json exists');
     const pin = JSON.parse(readFileSync(file, 'utf8'));
     assert.deepEqual(Object.keys(pin).sort(), ['commit', 'tag']);
-    assert.equal(pin.commit, LAUNCH);
-    assert.equal(pin.tag, 'v0.0.173');
+    // The sync workflow moves the pin (ADR 0012), so the test checks its form and the lock, never one fixed value.
+    assert.match(pin.commit, /^[0-9a-f]{40}$/);
+    assert.match(pin.tag, /^v\d+\.\d+\.\d+$/);
+    assert.equal(JSON.parse(readFileSync(join(repo, 'sync', 'lock.json'), 'utf8')).commit, pin.commit, 'the lock describes the pinned commit');
   });
 
   it('every command rejects an invalid pin naming sync/pin.json and the field', () => {
