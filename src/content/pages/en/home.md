@@ -1,5 +1,6 @@
 ---
 lead: "proofline is a deterministic engineering team for Claude Code and Codex, for developers who let an agent change real code."
+description: "proofline is a deterministic engineering team for Claude Code and Codex: a script, not a prompt, blocks a claim with no proof before a change is finished."
 headline:
   muted: "A script blocks"
   ink: "a claim with no proof."

@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { load } from 'cheerio';
 import { MENU, REPO_URL, SITE_REPO_URL, controlsScript, licenseHref, menu, pinnedCommit } from '../src/lib/nav.ts';
+import * as navigation from '../src/lib/nav.ts';
 import { switcherTarget } from '../src/lib/translations.ts';
 import { makeTempDir, removeTempDirs, sweepStale } from './temp-dirs.mjs';
 
@@ -105,6 +106,14 @@ describe('icons and controls script source', () => {
 });
 
 describe('navigation module', () => {
+  it('the brand mark path is exported once and the header draws it', () => {
+    // The preview images draw the same mark (src/lib/og-image.ts), so the path lives in nav.ts and Header.astro reads it (ADR 0014).
+    assert.equal(navigation.BRAND_MARK, 'M2 19h18M6 19V5h10v14');
+    const header = readFileSync(join(root, 'src', 'components', 'marketing', 'Header.astro'), 'utf8');
+    assert.ok(!header.includes('M2 19h18M6 19V5h10v14'), 'the header holds no copy of the path');
+    assert.match(header, /BRAND_MARK/, 'the header reads the exported path');
+  });
+
   it('menu lists entries in order and only built pages', () => {
     assert.deepEqual(menu('en', SIX_PAIRS), MENU_EN);
     assert.deepEqual(menu('tr', SIX_PAIRS), MENU_TR);

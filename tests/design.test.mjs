@@ -513,13 +513,14 @@ describe('built site', () => {
 
   const pages = () => walk(outDir).filter((f) => f.endsWith('.html'));
 
-  // The page head of TASK-004 and TASK-006 prints absolute addresses that name the site, not a resource to load: the og:* content, the
-  // link rel="alternate" hrefs, the link rel="canonical" href and the JSON-LD block. Only these four are removed before the host scan of a built page;
+  // The page head of TASK-004 and TASK-006 prints absolute addresses that name the site, not a resource to load: the og:* content, the twitter:* content (T-1: twitter:image is
+  // an address on the site), the link rel="alternate" hrefs, the link rel="canonical" href and the JSON-LD block. Only these five are removed before the host scan of a built page;
   // any other http(s) address in a built page (a stylesheet, script, image or font from another host) still fails.
   const withoutHeadMetadata = (html) => {
     const $ = load(html);
     $('script[type="application/ld+json"]').remove();
     $('meta[property^="og:"]').removeAttr('content');
+    $('meta[name^="twitter:"]').removeAttr('content');
     $('link[rel="alternate"]').removeAttr('href');
     $('link[rel="canonical"]').removeAttr('href');
     return $.html();
@@ -567,7 +568,8 @@ describe('built site', () => {
     assert.equal(build.status, 0, `the private build exits 0: ${build.stderr.slice(-400)}`);
     const probe = withoutHeadMetadata([
       '<html><head>',
-      '<meta property="og:image" content="https://proofline.technology/og-default.png">',
+      '<meta property="og:image" content="https://proofline.technology/og/index.png">',
+      '<meta name="twitter:image" content="https://proofline.technology/og/index.png">',
       '<link rel="alternate" hreflang="en" href="https://proofline.technology/">',
       '<link rel="canonical" href="https://proofline.technology/">',
       '<script type="application/ld+json">{"@context":"https://schema.org"}</script>',
@@ -693,10 +695,10 @@ describe('built site', () => {
       const $ = load(existsSync(join(outDir, rel)) ? readFileSync(join(outDir, rel), 'utf8') : '');
       assert.deepEqual($('a[href]').toArray().map((a) => a.attribs.href).filter((href) => CONTACT_LINKS.has(href)), [...CONTACT_LINKS], `${name} holds the three owner links the scan skips`);
     }
-    for (const rel of ['index.html', 'tr/index.html']) {
+    for (const [rel, image] of [['index.html', '/og/index.png'], ['tr/index.html', '/og/tr/index.png']]) {
       const raw = existsSync(join(outDir, rel)) ? readFileSync(join(outDir, rel), 'utf8') : '';
       for (const needed of [
-        'property="og:image" content="https://proofline.technology/og-default.png"', 'rel="alternate"', 'application/ld+json',
+        `property="og:image" content="https://proofline.technology${image}"`, `name="twitter:image" content="https://proofline.technology${image}"`, 'rel="alternate"', 'application/ld+json',
         'href="https://github.com/furkansarikaya/proofline"', 'href="https://github.com/furkansarikaya/proofline-site"', '/LICENSE"',
         '/README.md#status"', '/docs/concepts/workflow.md#real-output"',
       ]) {

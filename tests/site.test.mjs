@@ -51,13 +51,13 @@ function page(rel) {
   return existsSync(file) ? load(readFileSync(file, 'utf8')) : null;
 }
 
-/** The problems of the title rule of the not-found page: the English title, og:title equal to it, no evidence word. */
+/** The problems of the title rule of the not-found page: the English title, og:title the page title and the name, no evidence word. */
 function notFoundTitleProblems($) {
   const problems = [];
   const title = $('title').text();
   const og = $('meta[property="og:title"]').attr('content') ?? '';
   if (title !== `Page not found | ${BRAND.en}`) problems.push(`the title is "${title}"`);
-  if (og !== title) problems.push(`og:title is "${og}"`);
+  if (og !== 'Page not found · proofline') problems.push(`og:title is "${og}"`);
   if (/evidence|kanıt|kanit/i.test(title) || /evidence|kanıt|kanit/i.test(og)) problems.push('the title holds an evidence word');
   return problems;
 }
@@ -542,41 +542,127 @@ describe('built site', () => {
       assert.ok($, `${rel} is built`);
       const lang = langs[rel];
       assert.equal($('html').attr('lang'), lang, `${rel} is written in ${lang}`);
-      const title = $('title').text();
-      const description = $('meta[name="description"]').attr('content') ?? '';
-      assert.equal($('meta[name="description"]').length, 1, `${rel} holds one description`);
-      assert.ok(Array.from(description).length >= 70 && Array.from(description).length <= 160, `${rel} description is 70 to 160 characters: ${description}`);
-      assert.ok(description.endsWith(` ${BRAND[lang]}.`), `${rel} description ends with the name and phrase of ${lang}`);
-      assert.ok(title.endsWith(PHRASE[lang]), `${rel} title carries the phrase of ${lang}`);
-      assert.equal($('meta[property="og:title"]').attr('content'), title, `${rel} og:title equals the title`);
-      assert.equal($('meta[property="og:description"]').attr('content'), description, `${rel} og:description equals the description`);
-      assert.equal($('meta[property="og:image"]').attr('content'), `${ORIGIN}/og-default.png`);
-      assert.equal($('meta[property="og:image:alt"]').attr('content'), BRAND[lang], `${rel} image alternative text is the name and phrase of ${lang}`);
+      assert.ok($('title').text().endsWith(PHRASE[lang]), `${rel} title carries the phrase of ${lang}`);
     }
     assert.equal(page('index.html')('title').text(), BRAND.en);
     assert.equal(page('tr/index.html')('title').text(), BRAND.tr);
-    // The not-found page (TASK-024): the English title of the site title kind with the English suffix; the old two-language title is gone.
+    // The not-found page (TASK-024): the English title of the site title kind with the English suffix; the old two-language title is gone. Its og:title is the page title and the name (T-1).
     assert.deepEqual(notFoundTitleProblems(page('404.html')), [], 'the title and og:title of the not-found page');
     assert.equal(page('404.html')('title').text(), `Page not found | ${BRAND.en}`);
+    assert.equal(page('404.html')('meta[property="og:title"]').attr('content'), 'Page not found · proofline');
     // The rule itself: each broken rule is found, on a copy of the built page.
     const probe = (change) => { const $ = load(page('404.html').html()); change($); return notFoundTitleProblems($); };
     assert.ok(probe(($) => $('title').text(`Page not found | Sayfa bulunamadı | ${BRAND.en}`)).length > 0, 'the old two-language title is found');
     assert.ok(probe(($) => $('title').text(`Page not found | ${BRAND.tr}`)).length > 0, 'the Turkish suffix is found');
     assert.ok(probe(($) => $('meta[property="og:title"]').attr('content', 'Page not found')).length > 0, 'an og:title that differs is found');
-    assert.ok(probe(($) => { $('title').text(`Evidence | ${BRAND.en}`); $('meta[property="og:title"]').attr('content', `Evidence | ${BRAND.en}`); }).length > 0, 'an evidence word is found');
-    assert.ok(probe(($) => { $('title').text(`Kanıt | ${BRAND.en}`); $('meta[property="og:title"]').attr('content', `Kanıt | ${BRAND.en}`); }).length > 0, 'a Turkish evidence word is found');
+    assert.ok(probe(($) => { $('title').text(`Evidence | ${BRAND.en}`); $('meta[property="og:title"]').attr('content', 'Evidence · proofline'); }).length > 0, 'an evidence word is found');
+    assert.ok(probe(($) => { $('title').text(`Kanıt | ${BRAND.en}`); $('meta[property="og:title"]').attr('content', 'Kanıt · proofline'); }).length > 0, 'a Turkish evidence word is found');
   });
 
-  it('preview image is a 1200 by 630 PNG that ships to dist', () => {
-    const source = join(root, 'public', 'og-default.png');
-    assert.ok(existsSync(source), 'public/og-default.png exists');
-    const png = readFileSync(source);
-    assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'PNG signature');
-    assert.equal(png.subarray(12, 16).toString('latin1'), 'IHDR');
-    assert.equal(png.readUInt32BE(16), 1200, 'width');
-    assert.equal(png.readUInt32BE(20), 630, 'height');
-    assert.ok(existsSync(join(dist, 'og-default.png')), 'dist/og-default.png exists');
-    assert.ok(readFileSync(join(dist, 'og-default.png')).equals(png), 'dist/og-default.png is the same file');
+  /** The address of the generated image of a built page: `/og` + the page address + `index.png`; the not-found page shows the default image. */
+  const imageOf = (rel) => (rel === '404.html' ? '/og-default.png' : `/og/${rel.slice(0, -'index.html'.length)}index.png`.replace('//', '/'));
+  const allPages = () => walk(dist).filter((f) => f.endsWith('.html') && !f.startsWith('pagefind/'));
+
+  it('every built page carries the full social head', () => {
+    const OTHER = { en: 'tr_TR', tr: 'en_US' };
+    const LOCALE = { en: 'en_US', tr: 'tr_TR' };
+    const one = ($, selector, where) => {
+      assert.equal($(selector).length, 1, `${where}: ${selector} appears once`);
+      return $(selector).attr('content');
+    };
+    const pages = allPages().filter((rel) => rel !== '404.html');
+    assert.ok(pages.length > PAGES.length, 'the real build holds the site pages and the synced pages');
+    for (const rel of pages) {
+      const $ = page(rel);
+      const lang = $('html').attr('lang');
+      const address = `/${rel.slice(0, -'index.html'.length)}`;
+      const home = rel === 'index.html' || rel === 'tr/index.html';
+      const og = (name) => one($, `meta[property="og:${name}"]`, rel);
+      const tw = (name) => one($, `meta[name="twitter:${name}"]`, rel);
+      if (home) assert.equal(og('title'), BRAND[lang], `${rel}: a home page names the product and the phrase`);
+      else assert.ok(og('title').endsWith(' · proofline') && og('title').length > ' · proofline'.length, `${rel}: og:title is the page title and the name`);
+      assert.equal(og('type'), address.startsWith('/docs/') || address.startsWith('/tr/docs/') ? 'article' : 'website', `${rel}: og:type`);
+      assert.equal(og('site_name'), 'proofline');
+      assert.equal(og('locale'), LOCALE[lang], `${rel}: og:locale`);
+      const canonical = $('link[rel="canonical"]');
+      if (canonical.length === 0) assert.equal($('meta[property="og:url"]').length, 0, `${rel}: no og:url without a canonical link`);
+      else assert.equal(og('url'), canonical.attr('href'), `${rel}: og:url equals the canonical link`);
+      if ($('link[rel="alternate"][hreflang]').length === 0) assert.equal($('meta[property="og:locale:alternate"]').length, 0, `${rel}: no alternate locale without a pair`);
+      else assert.equal(og('locale:alternate'), OTHER[lang], `${rel}: the alternate locale is the other language`);
+      assert.equal(og('image'), `${ORIGIN}${imageOf(rel)}`, `${rel}: og:image is the generated image of the page`);
+      assert.equal(og('image:width'), '1200');
+      assert.equal(og('image:height'), '630');
+      assert.equal(og('image:type'), 'image/png');
+      assert.ok(og('image:alt').trim().length > 0, `${rel}: og:image:alt is not empty`);
+      assert.equal(tw('card'), 'summary_large_image');
+      assert.equal(tw('title'), og('title'), `${rel}: twitter:title equals og:title`);
+      assert.equal(tw('description'), og('description'), `${rel}: twitter:description equals og:description`);
+      assert.equal(tw('image'), og('image'), `${rel}: twitter:image equals og:image`);
+      assert.equal(tw('image:alt'), og('image:alt'), `${rel}: twitter:image:alt equals og:image:alt`);
+    }
+    // The not-found page shows the default image and has no canonical link and no pair, so it holds no og:url and no alternate locale.
+    const lost = page('404.html');
+    assert.equal(one(lost, 'meta[property="og:image"]', '404.html'), `${ORIGIN}/og-default.png`);
+    assert.equal(lost('meta[property="og:url"]').length + lost('meta[property="og:locale:alternate"]').length, 0, 'the not-found page holds no og:url and no alternate locale');
+    // The rule: a head with a tag twice or a changed value is told apart from the real one.
+    const doubled = load(page('trust/index.html').html());
+    doubled('head').append('<meta property="og:site_name" content="proofline">');
+    assert.equal(doubled('meta[property="og:site_name"]').length, 2, 'a repeated tag is counted twice');
+  });
+
+  it('every built description is 120 to 160 characters, closed and distinct', () => {
+    const seen = new Map();
+    for (const rel of allPages()) {
+      const $ = page(rel);
+      const tags = [$('meta[name="description"]'), $('meta[property="og:description"]'), $('meta[name="twitter:description"]')];
+      assert.deepEqual(tags.map((tag) => tag.length), [1, 1, 1], `${rel}: each description tag appears once`);
+      const description = tags[0].attr('content');
+      assert.equal(tags[1].attr('content'), description, `${rel}: og:description equals the description`);
+      assert.equal(tags[2].attr('content'), description, `${rel}: twitter:description equals the description`);
+      const length = Array.from(description).length;
+      assert.ok(length >= 120 && length <= 160, `${rel}: the description is ${length} characters: ${description}`);
+      assert.match(description, /[.!?]$/, `${rel}: the description ends with a full stop, "!" or "?"`);
+      assert.ok(!description.includes('…'), `${rel}: the description holds no ellipsis`);
+      for (const lang of ['en', 'tr']) assert.ok(!description.endsWith(` ${BRAND[lang]}.`), `${rel}: the description has no brand suffix`);
+      assert.ok(!seen.has(description), `${rel}: the description is also the one of ${seen.get(description)}`);
+      seen.set(description, rel);
+    }
+    assert.ok(seen.size > PAGES.length, 'every built page was read');
+  });
+
+  it('every og:image file exists in dist as a 1200 by 630 PNG under one megabyte', () => {
+    const wanted = new Set(allPages().map((rel) => imageOf(rel)));
+    assert.ok(wanted.has('/og-default.png') && wanted.has('/og/index.png') && wanted.has('/og/tr/index.png'), 'the default image and both home images are named');
+    assert.equal(wanted.size, allPages().length, 'one image for each built page');
+    for (const path of wanted) {
+      const file = join(dist, ...path.slice(1).split('/'));
+      assert.ok(existsSync(file), `dist${path} exists`);
+      const png = readFileSync(file);
+      assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], `${path}: PNG signature`);
+      assert.equal(png.subarray(12, 16).toString('latin1'), 'IHDR');
+      assert.equal(png.readUInt32BE(16), 1200, `${path}: width`);
+      assert.equal(png.readUInt32BE(20), 630, `${path}: height`);
+      assert.ok(png.length < 1_000_000, `${path} is ${png.length} bytes, under 1,000,000`);
+    }
+    // The default image is the English home card, so it answers the address the placeholder had and the bytes equal /og/index.png.
+    assert.ok(readFileSync(join(dist, 'og-default.png')).equals(readFileSync(join(dist, 'og', 'index.png'))), 'og-default.png is the English home card');
+    // Nothing generated is kept in the source: no PNG file under public or src (the images come from src/lib/og-image.ts at build time).
+    for (const folder of ['public', 'src']) assert.deepEqual(walk(join(root, folder)).filter((f) => f.endsWith('.png')), [], `no PNG file under ${folder}/`);
+  });
+
+  it('a static server answers every og:image path with 200 image/png and no redirect', async () => {
+    const paths = [...new Set(allPages().map((rel) => imageOf(rel)))];
+    const server = await startServer({ root: dist });
+    try {
+      for (const path of paths) {
+        const res = await raw(server.url, path);
+        assert.equal(res.status, 200, `${path} answers 200`);
+        assert.equal(res.headers['content-type'], 'image/png', `${path} answers image/png`);
+        assert.equal(res.headers.location, undefined, `${path} does not redirect`);
+      }
+    } finally {
+      await server.close();
+    }
   });
 
   it('home pages hold equal en, tr and x-default alternates', () => {

@@ -24,7 +24,7 @@ Sources: `docs/product/site/PRD.md`, `DECISION.md`, `REVIEW.md` (round 3); the p
 | C1 | proofline site repository (the system) | context | `.` | modify | Owns site, build, checks, workflows; reads proofline at a pin, never writes to it |
 | C2 | Static site application | container | `src` | new | Pages from content files and transformed HTML; sitemap, robots, llms endpoints; no fetch, no clock |
 | C3 | Astro configuration | container | `astro.config.mjs` | new | static output, i18n en/tr without fallback, directory format, trailing slash, no inline stylesheets |
-| C4 | Static public assets | container | `public` | new | `og-default.png`, self-hosted fonts, favicon |
+| C4 | Static public assets | container | `public` | new | self-hosted fonts, favicon (the preview images are generated at build time by `src/lib/og-image.ts`, ADR 0014; `og-default.png` is no longer a static asset) |
 | C5 | Package manifest and lock | container | `package.json` | new | exact pins, `engines.node` 24.x, scripts build/test/translation:stamp/check:launch |
 | C6 | Node version pin | container | `.node-version` | new | Node 24.x for local and CI |
 | C7 | Sync pin and lock | container | `sync` | new | `pin.json`, `lock.json`; the only files a sync PR changes |
@@ -144,7 +144,7 @@ Public contracts (`contract_change` none today, all new): the address table (sea
 | (k) rehearsal order; meaning of "previous publication" | ADR 0005 (the new site's production deployment before the current one; rehearsal after the switch) | decided |
 | (l) Metadata read on the fine-grained token | ADR 0007 (superseded by PRD L-4: the token and the job are removed) | closed by removal (PRD L-4) |
 | (m) missing proof-page sentence | ADR 0003 (build fails, names page and pattern) | decided; NFR-4 wording change for the owner |
-| (n) title match rule, og:title, preview image | ADR 0002 (case-insensitive substring; og:title covered; one static image) | decided |
+| (n) title match rule, og:title, preview image | ADR 0002 (case-insensitive substring); og:title and the preview image: ADR 0014 (`<page title> · proofline`; one generated image for each page) | decided |
 | (o) comparison base of site-written Turkish pages | ADR 0002 (sha256 of the English content file in this repository) | decided |
 | (p) referrer policy | ADR 0006 | decided |
 | (p) Search Console property type, zero baselines | ADR 0005 (Domain property; M-4 0, M-5 0) | decided; baseline dates recorded in the launch checklist |

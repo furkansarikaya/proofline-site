@@ -1,6 +1,7 @@
 ---
 title: "Get started"
 lead: "Install proofline for Claude Code or Codex with the commands the README shows, then run init, doctor and status and start your first task."
+description: "Install proofline for Claude Code or Codex with the commands from the README, check the setup with init, doctor and status, then start your first task."
 claude:
   intro: "In a Claude Code session, add the proofline marketplace, then install the plugin."
 codex:

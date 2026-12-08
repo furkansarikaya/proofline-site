@@ -22,6 +22,9 @@ export const NOT_FOUND_TEXT: Readonly<Record<Lang, NotFoundText>> = {
   tr: { heading: 'Sayfa bulunamadı', sentence: 'Bu adres mevcut değil.', home: 'Ana sayfa', docs: 'Belgeler' },
 };
 
+/** The description of the not-found page (ADR 0014 point 6): hand-written, English like the html element of the page, 120 to 160 characters. */
+export const NOT_FOUND_DESCRIPTION = 'This address does not exist on proofline.technology. Go back to the home page or the documentation to find the proofline page you were looking for.';
+
 export interface NotFoundLink {
   readonly href: string;
   readonly label: string;

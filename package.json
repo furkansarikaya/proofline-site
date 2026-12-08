@@ -21,6 +21,7 @@
     "check:workflows": "node scripts/check-workflows.mjs"
   },
   "dependencies": {
+    "@resvg/resvg-js": "2.6.2",
     "astro": "7.4.13",
     "github-slugger": "2.0.0",
     "pagefind": "1.6.0",
@@ -28,6 +29,7 @@
     "remark-gfm": "4.0.1",
     "remark-parse": "11.0.0",
     "remark-rehype": "11.1.2",
+    "satori": "0.63.2",
     "unified": "11.0.5"
   },
   "devDependencies": {

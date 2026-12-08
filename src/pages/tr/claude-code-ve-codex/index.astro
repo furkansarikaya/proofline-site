@@ -9,6 +9,6 @@ const facts = agentsFacts('/tr/claude-code-ve-codex/');
 const content = readAgentsContent(frontmatter, 'tr');
 ---
 
-<Base path="/tr/claude-code-ve-codex/" title={{ kind: 'site', text: content.title }} lead={content.lead} source={{ kind: 'site', translatedFrom: frontmatter.translatedFrom }}>
+<Base path="/tr/claude-code-ve-codex/" title={{ kind: 'site', text: content.title }} description={content.description} source={{ kind: 'site', translatedFrom: frontmatter.translatedFrom }}>
   <AgentsPage lang="tr" content={content} facts={facts} />
 </Base>

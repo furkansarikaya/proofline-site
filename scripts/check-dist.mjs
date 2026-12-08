@@ -2,9 +2,11 @@
 //   node scripts/check-dist.mjs links <dir>          every internal href/src of every page must resolve inside <dir>
 //   node scripts/check-dist.mjs compare <a> <b>      the two trees must hold the same paths with the same contents
 //   node scripts/check-dist.mjs determinism          two clean builds, then compare them
-//   node scripts/check-dist.mjs guards <dir> [--probes <file>] [--pin <file>] [--cache <dir>]
+//   node scripts/check-dist.mjs guards <dir> [--probes <file>] [--pin <file>] [--cache <dir>] [--no-social]
 //                                                    the install-time and README command guards (scripts/lib/guards.mjs) over
-//                                                    the pages of <dir>; the defaults are the repository's PROBES.md, pin and cache
+//                                                    the pages of <dir>; the defaults are the repository's PROBES.md, pin and cache;
+//                                                    then the share-preview head and image of every page (scripts/lib/social.mjs, T-1),
+//                                                    which --no-social leaves out (the command-guard tests run on fixture pages with no head)
 // Exit status: 0 pass, 1 check failed (or, in guards, an input error), 2 usage.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -13,6 +15,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { load } from 'cheerio';
 import { checkGuards } from './lib/guards.mjs';
+import { checkSocial } from './lib/social.mjs';
 import { readPinFacts } from './lib/pin-facts.mjs';
 
 const ORIGIN = 'http://dist.local';
@@ -123,15 +126,21 @@ function determinism() {
   return compareTrees(first, join(repo, 'dist'));
 }
 
-const USAGE = 'usage: check-dist.mjs links <dir> | compare <a> <b> | determinism | guards <dir> [--probes <file>] [--pin <file>] [--cache <dir>]';
+const USAGE = 'usage: check-dist.mjs links <dir> | compare <a> <b> | determinism | guards <dir> [--probes <file>] [--pin <file>] [--cache <dir>] [--no-social]';
 const GUARD_OPTIONS = ['--probes', '--pin', '--cache'];
 
-/** The arguments of mode `guards`: one directory and each option at most once with a value; null on a usage error. */
+/** The arguments of mode `guards`: one directory, each option at most once with a value, and the flag `--no-social` at most once; null on a usage error. */
 function guardArgs(args) {
   const options = {};
   const dirs = [];
+  let social = true;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
+    if (arg === '--no-social') {
+      if (!social) return null;
+      social = false;
+      continue;
+    }
     if (!arg.startsWith('--')) { dirs.push(arg); continue; }
     const value = args[i + 1];
     if (!GUARD_OPTIONS.includes(arg) || arg in options || value === undefined || value.startsWith('--')) return null;
@@ -144,11 +153,23 @@ function guardArgs(args) {
     probes: options['--probes'] === undefined ? join(repo, 'docs', 'product', 'site', 'PROBES.md') : resolve(options['--probes']),
     pin: options['--pin'] === undefined ? join(repo, 'sync', 'pin.json') : resolve(options['--pin']),
     cache: options['--cache'] === undefined ? join(repo, '.cache', 'sync') : resolve(options['--cache']),
+    social,
   };
 }
 
-/** Mode `guards`: print the PB-3 state, the failure lines and the summary; 1 on a failure or an input error. Writes nothing. */
-function guards({ dir, probes, pin, cache }) {
+/** The bytes of the file a URL path names inside `dir`, or null when it is missing or leaves the folder (the reader the social check is given). */
+function readInside(dir, pathname) {
+  try {
+    const target = resolve(dir, `.${decodeURIComponent(pathname)}`);
+    if (!target.startsWith(resolve(dir) + sep) || !statSync(target).isFile()) return null;
+    return readFileSync(target);
+  } catch {
+    return null;
+  }
+}
+
+/** Mode `guards`: print the PB-3 state, the failure lines and the summary, then the social check lines; 1 on a failure or an input error. Writes nothing. */
+function guards({ dir, probes, pin, cache, social }) {
   let files = [];
   try { files = listFiles(dir); } catch { files = []; } // a regular file given as <dir> holds no page
   const pages = files.filter((f) => f.endsWith('.html')).map((rel) => ({ address: pagePath(rel), html: readFileSync(join(dir, rel), 'utf8') }));
@@ -171,7 +192,13 @@ function guards({ dir, probes, pin, cache }) {
     return 1;
   }
   for (const line of result.lines) console.log(line);
-  return result.failures.length > 0 ? 1 : 0;
+  let failed = result.failures.length > 0;
+  if (social) {
+    const preview = checkSocial({ pages, readFile: (pathname) => readInside(dir, pathname) });
+    for (const line of preview.lines) console.log(line);
+    failed = failed || preview.failures.length > 0;
+  }
+  return failed ? 1 : 0;
 }
 
 function main(argv) {

@@ -9,7 +9,7 @@ import Sun from '../../assets/icons/sun.svg';
 import DocsSearch from '../docs/DocsSearch.astro';
 import { NOT_FOUND, pageAddresses } from '../../lib/indexing.ts';
 import { HOME } from '../../lib/meta.ts';
-import { REPO_URL, menu } from '../../lib/nav.ts';
+import { BRAND_MARK, REPO_URL, menu } from '../../lib/nav.ts';
 import { syncedAddresses } from '../../lib/synced.ts';
 import { langOf, switcherTarget } from '../../lib/translations.ts';
 
@@ -53,7 +53,7 @@ const TEXT = {
 
 <header class="wrap">
   <div class="bar">
-    <a class="brand" href={HOME[lang]}><svg class="mark" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" focusable="false"><path d="M2 19h18M6 19V5h10v14" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>proofline</a>
+    <a class="brand" href={HOME[lang]}><svg class="mark" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" focusable="false"><path d={BRAND_MARK} fill="none" stroke="currentColor" stroke-width="1.6" /></svg>proofline</a>
     <nav aria-label={docs ? TEXT.site : undefined}>
       <ul>
         {menu(lang).map((entry) => <li><a href={entry.href} aria-current={entry.href === path ? 'page' : undefined}>{entry.label}</a></li>)}

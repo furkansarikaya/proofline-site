@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ENV_KEYS } from '../src/lib/indexing.ts';
-import { footLinks, docsText, docsTree, neighbours, provenance } from '../src/lib/docs-nav.ts';
+import { footLinks, docsText, docsTree, neighbours, provenance, sectionOf } from '../src/lib/docs-nav.ts';
 import { loadSyncedSite } from '../src/lib/synced.ts';
 import { blobId, buildLock, listing, serializeLock, treeText } from '../scripts/lib/lock.mjs';
 import { makeTempDir } from './temp-dirs.mjs';
@@ -250,5 +250,32 @@ describe('docs nav', () => {
     // a site with one page: neither a previous nor a next page
     const one = siteOf({ 'README.md': archive.files['README.md'], 'docs/concepts/only.md': '# Only\n\nThe only page of this fixture site, so it has no neighbour at all.\n' });
     assert.deepEqual(neighbours(one, 'en', '/docs/concepts/only/'), { prev: null, next: null });
+  });
+});
+
+describe('the section word of a preview image', () => {
+  it('sectionOf names the section of every docs address', () => {
+    // The group of the address, in the words the docs surface prints; the Turkish prefix is dropped before the address is read.
+    const cases = [
+      ['/docs/guides/daily-use/', 'en', 'Guides'],
+      ['/tr/docs/guides/gunluk-kullanim/', 'tr', 'Kılavuzlar'],
+      ['/docs/concepts/gates/', 'en', 'Concepts'],
+      ['/docs/skills/debug-proof/', 'en', 'Skills'],
+      ['/docs/proof/', 'en', 'Reference'],
+      ['/docs/limits/', 'en', 'Reference'],
+      ['/docs/', 'en', 'Docs'],
+      ['/tr/docs/', 'tr', 'Belgeler'],
+      ['/docs/skills/', 'en', 'Docs'],
+      ['/docs/anything-else/', 'en', 'Docs'],
+      ['/get-started/', 'en', 'Site'],
+      ['/tr/baslarken/', 'tr', 'Site'],
+      ['/', 'en', 'Site'],
+      ['/tr/', 'tr', 'Site'],
+    ];
+    for (const [page, lang, word] of cases) assert.equal(sectionOf(page, lang), word, `${lang} ${page}`);
+    // Every word is one the docs surface already prints, in the language asked.
+    const words = (lang) => new Set([docsText(lang).guides, docsText(lang).concepts, docsText(lang).skills, docsText(lang).reference, docsText(lang).menuTree, docsText(lang).siteName]);
+    assert.ok(words('tr').has(sectionOf('/tr/docs/guides/x/', 'tr')) && words('en').has(sectionOf('/docs/guides/x/', 'en')));
+    assert.equal(sectionOf('/docs/skills/x/', 'tr'), docsText('tr').skills, 'the word follows the language argument');
   });
 });

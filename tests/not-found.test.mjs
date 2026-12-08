@@ -242,13 +242,16 @@ function headProblems($, html) {
   return problems;
 }
 
-/** The title rule (AC-5): the English title, og:title equal to it, no evidence word, and an English description of 70 to 160 characters. */
+/** The description of the not-found page (T-1, ADR 0014): one hand-written English text of 120 to 160 characters, the same in the three tags. */
+const DESCRIPTION = 'This address does not exist on proofline.technology. Go back to the home page or the documentation to find the proofline page you were looking for.';
+
+/** The title rule (AC-5): the English title, og:title the page title and the name, no evidence word, and the English description of 120 to 160 characters. */
 function titleProblems($) {
   const problems = [];
   const title = $('title').text();
   const og = $('meta[property="og:title"]').attr('content') ?? '';
   if (title !== TITLE) problems.push(`the title is "${title}"`);
-  if (og !== title) problems.push(`og:title is "${og}", expected the title`);
+  if (og !== `${HEADING.en} · proofline`) problems.push(`og:title is "${og}", expected the page title and the name`);
   for (const text of [title, og]) {
     for (const lowered of [text.toLowerCase(), text.toLocaleLowerCase('tr'), text.toLocaleLowerCase('en')]) {
       if (/evidence|kanıt|kanit/.test(lowered)) problems.push(`"${text}" holds an evidence word`);
@@ -256,9 +259,10 @@ function titleProblems($) {
   }
   const description = $('meta[name="description"]').attr('content') ?? '';
   const length = Array.from(description).length;
-  if (length < 70 || length > 160) problems.push(`the description is ${length} characters`);
-  if (description !== `${SENTENCE.en} ${PHRASE}.`) problems.push(`the description is "${description}"`);
+  if (length < 120 || length > 160) problems.push(`the description is ${length} characters`);
+  if (description !== DESCRIPTION) problems.push(`the description is "${description}"`);
   if ($('meta[property="og:description"]').attr('content') !== description) problems.push('og:description is not the description');
+  if ($('meta[name="twitter:description"]').attr('content') !== description) problems.push('twitter:description is not the description');
   return problems;
 }
 
@@ -400,8 +404,9 @@ async function openRenderer() {
       return container.renderToString(await component('src/components/marketing/Footer.astro'), { props });
     },
     async renderBase(path) {
-      const lead = 'This address does not exist.';
-      return container.renderToString(await component('src/layouts/Base.astro'), { props: { path, title: { kind: 'site', text: 'Probe' }, lead }, slots: { default: '<p>probe</p>' } });
+      const description = 'This address does not exist on the probe site, and this description only has the length that the head of a page accepts for it.';
+      const headline = { muted: 'A script blocks', ink: 'a claim with no proof.' };
+      return container.renderToString(await component('src/layouts/Base.astro'), { props: { path, title: { kind: 'site', text: 'Probe' }, description, headline }, slots: { default: '<p>probe</p>' } });
     },
     async close() {
       await server[Symbol.for('astro.devServerAppReady')];
@@ -607,22 +612,23 @@ it('not found: the title and og:title equal the English title and carry no evide
   const $ = page('404.html');
   assert.deepEqual(titleProblems($), [], 'the built page');
   assert.equal($('title').text(), TITLE);
-  assert.equal($('meta[property="og:title"]').attr('content'), TITLE);
+  assert.equal($('meta[property="og:title"]').attr('content'), `${HEADING.en} · proofline`);
   assert.equal($('title').text().includes('Sayfa'), false, 'the old two-language title is gone');
   assert.notEqual($('title').text(), OLD_TITLE);
-  assert.equal($('meta[name="description"]').attr('content'), `${SENTENCE.en} ${PHRASE}.`, 'the description is the lead and the English suffix');
-  assert.equal(Array.from($('meta[name="description"]').attr('content')).length >= 70, true);
+  assert.equal($('meta[name="description"]').attr('content'), DESCRIPTION, 'the description is the hand-written English text');
+  assert.equal(Array.from($('meta[name="description"]').attr('content')).length >= 120, true);
   for (const [name, html] of Object.entries(rendered)) assert.deepEqual(titleProblems(load(html)), [], `the page file rendered with the ${name} pairs`);
   // The rule itself.
   const found = (change, pattern) => assert.ok(titleProblems(probe(change)).some((problem) => pattern.test(problem)), `a probe is found: ${pattern}`);
   found(($$) => $$('title').text(OLD_TITLE), /the title is/);
   found(($$) => $$('title').text('Page not found | proofline: Claude Code ve Codex için deterministik bir mühendislik ekibi'), /the title is/);
   found(($$) => $$('meta[property="og:title"]').attr('content', 'Page not found'), /og:title is/);
+  found(($$) => $$('meta[name="twitter:description"]').attr('content', 'other'), /twitter:description/);
   found(($$) => { $$('title').text(`Evidence | ${PHRASE}`); $$('meta[property="og:title"]').attr('content', `Evidence | ${PHRASE}`); }, /evidence word/);
   found(($$) => { $$('title').text(`Kanıt | ${PHRASE}`); $$('meta[property="og:title"]').attr('content', `Kanıt | ${PHRASE}`); }, /evidence word/);
   found(($$) => { $$('title').text(`KANIT | ${PHRASE}`); $$('meta[property="og:title"]').attr('content', `KANIT | ${PHRASE}`); }, /evidence word/);
   found(($$) => $$('meta[name="description"]').attr('content', 'Too short.'), /the description is 10 characters/);
-  found(($$) => $$('meta[name="description"]').attr('content', `${'x'.repeat(100)} ${PHRASE}.`), /the description is "/);
+  found(($$) => $$('meta[name="description"]').attr('content', `${'x'.repeat(130)}.`), /the description is "/);
   found(($$) => $$('meta[property="og:description"]').attr('content', 'other'), /og:description/);
 });
 
@@ -835,7 +841,7 @@ it('not found: every prop of the page file is passed and observed', () => {
   const source = read(PAGE_FILE);
   const bases = propsOf(source, 'Base');
   assert.equal(bases.length, 1, 'one Base element');
-  assert.deepEqual(bases[0], { path: '"/404.html"', title: "{{ kind: 'site', text: NOT_FOUND_TEXT.en.heading }}", lead: '{NOT_FOUND_TEXT.en.sentence}' }, 'the props of Base');
+  assert.deepEqual(bases[0], { path: '"/404.html"', title: "{{ kind: 'site', text: NOT_FOUND_TEXT.en.heading }}", description: '{NOT_FOUND_DESCRIPTION}', headline: '{home.headline}' }, 'the props of Base');
   assert.deepEqual(propsOf(source, 'section'), [{ lang: '"en"', class: '"gs-part"' }, { lang: '"tr"', class: '"gs-part"' }], 'the props of the two blocks');
   assert.deepEqual(propsOf(source, 'h1'), [{ class: '"gs-h1"' }], 'the props of the H1');
   assert.deepEqual(propsOf(source, 'h2'), [{ class: '"gs-h2"' }], 'the props of the H2');
@@ -843,7 +849,7 @@ it('not found: every prop of the page file is passed and observed', () => {
   assert.deepEqual(propsOf(source, 'a'), [{ href: '{link.href}' }, { href: '{link.href}' }], 'the props of the links');
   assert.deepEqual(propsOf(source, 'div'), [{ class: '"wrap gs"' }, { class: '"grid"' }, { class: '"gs-col"' }], 'the props of the layout elements');
   assert.match(source, /^const links = notFoundLinks\(\);$/m, 'the links come from the helper');
-  assert.match(source, /import \{ NOT_FOUND_TEXT, notFoundLinks \} from '\.\.\/lib\/not-found\.ts';/, 'the helper is imported');
+  assert.match(source, /import \{ NOT_FOUND_DESCRIPTION, NOT_FOUND_TEXT, notFoundLinks \} from '\.\.\/lib\/not-found\.ts';/, 'the helper is imported');
   // The element reader itself: an extra prop, a string prop and an expression with a brace and a quote inside are all read.
   assert.deepEqual(propsOf("<Base a=\"x y\" b={{ k: 'v}', n: 1 }} c={z}>\n</Base>", 'Base'), [{ a: '"x y"', b: "{{ k: 'v}', n: 1 }}", c: '{z}' }], 'the reader keeps every prop as written');
   assert.deepEqual(propsOf('<section lang="en" />', 'Base'), [], 'another element is not read');
@@ -857,10 +863,12 @@ it('not found: every prop of the page file is passed and observed', () => {
   assert.equal($('footer p').length, 1, 'path decides the footer: one paragraph');
   assert.deepEqual($('footer p span').toArray().map((span) => span.attribs.lang), ['en', 'tr'], 'path decides the footer: both languages, English first');
   assert.equal($('header nav a[aria-current]').length, 0, 'path decides the current menu entry: none');
-  // title: the page title and the suffix; lead: the description.
+  // title: the page title and the suffix; description: the description; headline: the card of the default image.
   assert.equal($('title').text(), TITLE, 'title decides the head title: the text of the site title kind, then the English suffix');
-  assert.equal($('meta[property="og:title"]').attr('content'), TITLE, 'title decides og:title');
-  assert.equal($('meta[name="description"]').attr('content'), `${SENTENCE.en} ${PHRASE}.`, 'lead decides the description');
+  assert.equal($('meta[property="og:title"]').attr('content'), `${HEADING.en} · proofline`, 'title decides og:title');
+  assert.equal($('meta[name="description"]').attr('content'), DESCRIPTION, 'description decides the description');
+  assert.equal($('meta[property="og:image"]').attr('content'), 'https://proofline.technology/og-default.png', 'the not-found page shows the default image');
+  assert.equal($('meta[property="og:image:alt"]').attr('content'), 'proofline: A script blocks a claim with no proof.', 'headline decides the alt text of the default image');
   // section lang and class, h1, h2, p, a href, div classes: the body.
   assert.deepEqual($('main section').toArray().map((el) => [el.attribs.lang, el.attribs.class]), [['en', 'gs-part'], ['tr', 'gs-part']], 'the blocks carry their lang and class');
   assert.equal($('main section[lang="en"] h1').attr('class'), 'gs-h1', 'the H1 carries its class');
@@ -870,13 +878,13 @@ it('not found: every prop of the page file is passed and observed', () => {
   assert.deepEqual($('main a').toArray().map((a) => [a.attribs.href, squash($(a).text())]), [HOME.en, DOCS.en, HOME.tr, DOCS.tr], 'every link carries the address and the text of the helper');
   assert.deepEqual($('main > div').toArray().map((el) => el.attribs.class), ['wrap gs'], 'the page wrapper');
   assert.equal($('main .wrap.gs > .grid > .gs-col > section').length, 2, 'the blocks sit in the reading column');
-  // The texts of the blocks as they are printed, and the Base props that have no other observation: the lead is not printed in the body.
+  // The texts of the blocks as they are printed, and the Base props that have no other observation: the description is not printed in the body.
   const blockText = (lang) => $(`main [lang="${lang}"]`).find('h1, h2, p').toArray().map((el) => squash($(el).text())).join(' | ');
   assert.equal(blockText('en'), `${HEADING.en} | ${SENTENCE.en} | Home | Docs`);
   assert.equal(blockText('tr'), `${HEADING.tr} | ${SENTENCE.tr} | Ana sayfa | Belgeler`);
   assert.equal($('main').text().includes(PHRASE), false, 'the suffix of the description is not printed in the body');
-  // A source that drops a prop is found: the reader sees a Base element without its lead.
-  assert.notDeepEqual(propsOf(source.replace(' lead={NOT_FOUND_TEXT.en.sentence}', ''), 'Base')[0], bases[0], 'a page file without its lead differs');
+  // A source that drops a prop is found: the reader sees a Base element without its description.
+  assert.notDeepEqual(propsOf(source.replace(' description={NOT_FOUND_DESCRIPTION}', ''), 'Base')[0], bases[0], 'a page file without its description differs');
 });
 
 // ---- the classes --------------------------------------------------------------------------------------------------------------------------------------------

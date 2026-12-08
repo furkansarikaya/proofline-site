@@ -1,9 +1,10 @@
 ---
 translatedFrom:
   page: "src/content/pages/en/get-started.md"
-  hash: "fab66e6c67ff0594aebb1a4a17d4223e986d9583a2191066a484cc4afe041620"
+  hash: "1620d393b144db1aa6a90eb9a7d42e6bd963d2d9864faf9d518f178af659dcfd"
 title: "Başlarken"
 lead: "proofline'ı Claude Code veya Codex için README'deki komutlarla kurun; sonra init, doctor ve status çalıştırıp ilk task'ınızı başlatın."
+description: "proofline'ı Claude Code veya Codex için README'deki komutlarla kurun, init, doctor ve status ile kurulumu denetleyin, sonra ilk görevinizi başlatın."
 claude:
   intro: "Bir Claude Code oturumunda önce proofline marketplace'ini ekleyin, sonra plugin'i kurun."
 codex:

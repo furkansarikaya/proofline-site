@@ -18,6 +18,13 @@ import { makeTempDir, removeTempDirs, sweepStale } from './temp-dirs.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const archive = JSON.parse(readFileSync(join(root, 'tests', 'fixtures', 'docs', 'pages-archive.json'), 'utf8'));
+// A few pages of the archive are short, and the meta description of a page is derived from its text (ADR 0014: 120 to 160 characters, a page with too little text fails the build), so each page
+// gets one more paragraph here, before the lock is built; the Turkish guides get a Turkish one after their blob ids are filled in.
+const PAD = { en: 'This fixture page has one more paragraph, so that the description of the page can be derived from whole sentences of its own text.', tr: 'Bu örnek sayfada bir paragraf daha var; sayfanın açıklaması kendi cümlelerinden çıkarılabilsin diye eklendi ve yeterince uzundur.' };
+const PAGE_FILE = /^(docs\/.*|skills\/[^/]+\/SKILL)\.md$/;
+const padded = (files) => Object.fromEntries(Object.entries(files).map(([path, text]) => [path, PAGE_FILE.test(path) ? `${text.trimEnd()}\n\n${PAD.en}\n` : text]));
+const padTr = (text) => `${text.trimEnd()}\n\n${PAD.tr}\n`;
+
 sweepStale();
 after(removeTempDirs);
 
@@ -50,10 +57,10 @@ const astro = (cwd, outDir) => {
 
 /** The files of the archive with the two Turkish guides filled in, optionally limited to the paths `keep` accepts. */
 function archiveFiles(keep = () => true) {
-  const files = Object.fromEntries(Object.entries(archive.files).filter(([path]) => keep(path)));
+  const files = padded(Object.fromEntries(Object.entries(archive.files).filter(([path]) => keep(path))));
   const fill = (text) => text.replace(/\{\{blob:([^}]+)\}\}/g, (_, path) => blobId(Buffer.from(files[path])));
-  files['docs/guides/tr/gunluk-kullanim.md'] = fill(archive.turkish.daily);
-  files['docs/guides/tr/prompt-katalogu.md'] = fill(archive.turkish.prompt);
+  files['docs/guides/tr/gunluk-kullanim.md'] = padTr(fill(archive.turkish.daily));
+  files['docs/guides/tr/prompt-katalogu.md'] = padTr(fill(archive.turkish.prompt));
   return files;
 }
 

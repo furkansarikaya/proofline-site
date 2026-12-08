@@ -25,6 +25,9 @@ export const MENU: readonly MenuEntry[] = [
   { en: '/contact/', tr: '/tr/iletisim/', label: { en: 'Contact', tr: 'İletişim' }, surface: 'site' },
 ];
 
+/** The path of the brand mark (viewBox 22): the header draws it (Header.astro) and the preview images draw it (src/lib/og-image.ts). */
+export const BRAND_MARK = 'M2 19h18M6 19V5h10v14';
+
 export const REPO_URL = 'https://github.com/furkansarikaya/proofline';
 export const SITE_REPO_URL = 'https://github.com/furkansarikaya/proofline-site';
 

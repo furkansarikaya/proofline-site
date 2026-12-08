@@ -12,7 +12,7 @@ import { transformDocument } from '../../scripts/lib/transform.mjs';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
-import { warn as warnLine } from './meta.ts';
+import { deriveDescription, warn as warnLine } from './meta.ts';
 import type { Lang } from './meta.ts';
 import { plainText, skillParts } from './skill-meta.ts';
 import type { SkillMeta } from './skill-meta.ts';
@@ -31,6 +31,8 @@ export interface SyncedEntry {
   readonly h1: string;
   /** The lead of the meta description: the frontmatter description of a skill, the first paragraph as plain text of any other page. */
   readonly lead: string;
+  /** The meta description (ADR 0014 point 6): 120 to 160 characters derived once from the lead, and from the paragraphs after it when the lead is short, closed with a full stop. */
+  readonly description: string;
   /** The html of the H1 element and the html that follows it. */
   readonly head: string;
   readonly body: string;
@@ -82,6 +84,23 @@ const FRONTMATTER = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?
 /** Throws the one error shape of this module: `synced: <where>: <message>`. */
 function fail(where: string, message: string): never {
   throw new Error(`synced: ${where}: ${message}`);
+}
+
+/**
+ * Adds the `description` of an entry (ADR 0014 point 6): derived from the lead the first time it is read, then kept. The property is not enumerable, so a copy, a comparison or a JSON text of
+ * an entry never reads it. A page whose text cannot give a description fails where its head is built (every page of the site reads it, so the build stops) and the error names the page.
+ */
+function withDescription<T extends object>(entry: T, page: string, texts: readonly string[]): T & { readonly description: string } {
+  let derived: string | null = null;
+  Object.defineProperty(entry, 'description', {
+    enumerable: false,
+    configurable: true,
+    get(): string {
+      derived ??= deriveDescription(page, texts);
+      return derived;
+    },
+  });
+  return entry as T & { readonly description: string };
 }
 
 /** The page addresses of a lock: one for each file inside the six globs of the address table (through the link map's table), sorted. A pure function of the lock. */
@@ -184,6 +203,10 @@ export function loadSyncedSite(root: string = process.cwd(), options: SyncedOpti
       if (paragraph === null) fail(`${address} (${path})`, 'the document has no paragraph for the description');
       lead = plainText((paragraph as RegExpExecArray)[1] as string);
     }
+    // The texts of the description: the lead first; the paragraphs that follow it are read only when the lead runs out below 120 characters (the lead of a page without a skill is its first paragraph).
+    const paragraphs = [...body.matchAll(/<p>([\s\S]*?)<\/p>/g)].map((match) => plainText(match[1] as string));
+    // A Turkish guide opens with the notice that names its English source and the header line: the description is made from the text after it, never from the notice.
+    const descriptionTexts = lang === 'tr' ? paragraphs.slice(1) : [lead, ...(skill === null ? paragraphs.slice(1) : paragraphs)];
 
     let from: { source: string; blob: string } | null = null;
     if (lang === 'tr') {
@@ -193,7 +216,7 @@ export function loadSyncedSite(root: string = process.cwd(), options: SyncedOpti
     }
     const headings = page.headings.filter((heading: { depth: number; id: string }) => heading.depth >= 2 && heading.depth <= 4 && heading.id !== '');
     return {
-      path, address, markdownAddress: `${address.slice(0, -1)}.md`, lang, h1: h1s[0].text as string, lead, head, body, provenance: provenanceOf(lang, pin),
+      path, address, markdownAddress: `${address.slice(0, -1)}.md`, lang, h1: h1s[0].text as string, lead, descriptionTexts, head, body, provenance: provenanceOf(lang, pin),
       tag: pin.tag ?? null, shortCommit: pin.commit.slice(0, DOCS_SHORT_COMMIT), headings, fences: fenceLanguages(text), copy, skill, skillMeta, from,
     };
   });
@@ -213,7 +236,7 @@ export function loadSyncedSite(root: string = process.cwd(), options: SyncedOpti
   pairs.sort((a, b) => byText(a.en, b.en));
   if (options.register !== false) registerGuidePairs(pairs);
 
-  const entries: SyncedEntry[] = built.map(({ from: _from, ...entry }) => ({ ...entry, note: notes.get(entry.path) ?? null }));
+  const entries: SyncedEntry[] = built.map(({ from: _from, descriptionTexts, ...entry }) => withDescription({ ...entry, note: notes.get(entry.path) ?? null }, entry.address, descriptionTexts));
   return { pin: { commit: pin.commit, tag: pin.tag }, entries, pairs };
 }
 

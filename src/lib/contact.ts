@@ -20,12 +20,14 @@ export const OWNER = {
 export interface ContactContent {
   readonly title: string;
   readonly lead: string;
+  /** The meta description (ADR 0014 point 6): hand-written, 120 to 160 characters. */
+  readonly description: string;
   readonly paragraph: string;
   readonly links: { readonly github: string; readonly linkedin: string; readonly medium: string; readonly email: string };
 }
 
 /** Every key of a contact content file is text with something in it (the Turkish file also holds `translatedFrom`, which the stamp command writes and the layout reads). */
-export const TEXT_KEYS: readonly string[] = ['title', 'lead', 'paragraph', 'links.github', 'links.linkedin', 'links.medium', 'links.email'];
+export const TEXT_KEYS: readonly string[] = ['title', 'lead', 'description', 'paragraph', 'links.github', 'links.linkedin', 'links.medium', 'links.email'];
 
 /** Checks that every key of a contact content file is text that is not empty or only white space, so a typo can never print an empty row; throws `contact content: missing <key>`. */
 export function readContactContent(frontmatter: unknown): ContactContent {

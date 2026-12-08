@@ -1,9 +1,10 @@
 ---
 translatedFrom:
   page: "src/content/pages/en/claude-code-and-codex.md"
-  hash: "b653cd222f9aa5faf06d0c253bb0e43a8417bb3c9d7c3e6dc6ffc8756305df0d"
+  hash: "93e30ecf8c0779ed11e21a40230bc2d3c8caaefde943bc028bacf5d9fb6dc98e"
 title: "Claude Code ve Codex"
 lead: "proofline, Claude Code, Codex ve ikisiyle nasıl çalışır; Codex için README sınırı."
+description: "proofline'ın Claude Code'da, Codex'te ve ikisi birlikte nasıl çalıştığı, her runtime için kurulum komutları ve README'nin Codex için belirttiği sınır."
 claude:
   intro: "Bir Claude Code oturumunda önce proofline marketplace'ini ekleyin, sonra plugin'i kurun."
 codex:

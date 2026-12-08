@@ -10,10 +10,10 @@ import { syncedSite } from '../../lib/synced.ts';
 const site = syncedSite();
 const text = homeText('en');
 const groups = docsHomeGroups(site, 'en');
-const entry = docsPageEntry(site, { lang: 'en', address: '/docs/', h1: text.title, lead: text.sentence, headings: homeHeadings(groups) });
+const entry = docsPageEntry(site, { lang: 'en', address: '/docs/', h1: text.title, lead: text.sentence, description: text.description, headings: homeHeadings(groups) });
 ---
 
-<DocsLayout entry={entry} own={{ title: text.title, lead: text.sentence }}>
+<DocsLayout entry={entry} own={{ title: text.title, description: text.description }}>
   <article class="synced">
     <h1>{text.title}</h1>
     <DocsProvenance entry={entry} />

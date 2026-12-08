@@ -93,6 +93,8 @@ export function homeLinks(lang: Lang, pairs: readonly Pair[] = index.pairs): Hom
 
 export interface HomeContent {
   readonly lead: string;
+  /** The meta description of the page (ADR 0014 point 6): hand-written, 120 to 160 characters, checked by `checkDescription` of src/lib/meta.ts when the head is built. */
+  readonly description: string;
   readonly headline: { readonly muted: string; readonly ink: string };
   readonly note: string;
   readonly run: {
@@ -106,7 +108,7 @@ export interface HomeContent {
 
 // The text keys of a home content file; the two that may be empty hold the part of the section headline before and after the one inked part.
 const TEXT_KEYS = [
-  'lead', 'headline.muted', 'headline.ink', 'note', 'run.heading.before', 'run.heading.ink', 'run.heading.after', 'excerpt.caption', 'excerpt.source',
+  'lead', 'description', 'headline.muted', 'headline.ink', 'note', 'run.heading.before', 'run.heading.ink', 'run.heading.after', 'excerpt.caption', 'excerpt.source',
   'docs.before', 'docs.concepts', 'docs.middle', 'docs.skills', 'docs.after', 'limits.before', 'limits.site', 'limits.middle', 'limits.readme', 'limits.after',
 ];
 const MAY_BE_EMPTY = new Set(['run.heading.before', 'run.heading.after']);

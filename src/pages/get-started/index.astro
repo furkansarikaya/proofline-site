@@ -9,6 +9,6 @@ const facts = startFacts();
 const content = readGetStartedContent(frontmatter);
 ---
 
-<Base path="/get-started/" title={{ kind: 'site', text: content.title }} lead={content.lead}>
+<Base path="/get-started/" title={{ kind: 'site', text: content.title }} description={content.description}>
   <GetStarted lang="en" content={content} facts={facts} />
 </Base>

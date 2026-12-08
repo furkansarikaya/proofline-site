@@ -54,6 +54,8 @@ export function trustFacts(page: string, root: string = process.cwd()): TrustFac
 export interface TrustContent {
   readonly title: string;
   readonly lead: string;
+  /** The meta description (ADR 0014 point 6): hand-written, 120 to 160 characters. */
+  readonly description: string;
   readonly case: { readonly heading: string; readonly intro: string; readonly link: string };
   readonly limits: { readonly heading: string; readonly before: string; readonly site: string; readonly middle: string; readonly readme: string; readonly after: string };
   readonly version: { readonly before: string; readonly middle: string; readonly after: string };
@@ -62,7 +64,7 @@ export interface TrustContent {
 
 /** The keys of the content file of every language. */
 export const TEXT_KEYS: readonly string[] = [
-  'title', 'lead', 'case.heading', 'case.intro', 'case.link', 'limits.heading', 'limits.before', 'limits.site', 'limits.middle', 'limits.readme', 'limits.after',
+  'title', 'lead', 'description', 'case.heading', 'case.intro', 'case.link', 'limits.heading', 'limits.before', 'limits.site', 'limits.middle', 'limits.readme', 'limits.after',
   'version.before', 'version.middle', 'version.after', 'more.heading', 'more.proof', 'more.dnp', 'more.limits',
 ];
 

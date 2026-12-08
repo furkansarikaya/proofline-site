@@ -4,7 +4,7 @@ import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { load } from 'cheerio';
@@ -287,14 +287,42 @@ describe('translation stamp', () => {
 
 // The fixture site (tests/fixtures/translations/site) is built with the real layout. Each build gets its own output and cache directory;
 // the first test that needs a build pays for it and the others read the same result.
-const SITE = 'tests/fixtures/translations/site';
+const SITE_SOURCE = join(fixtures, 'site');
 const builds = new Map();
+
+/**
+ * A temp copy of the fixture site for the build. The fixture pages pass the old `lead` prop and a few words of text, and the layout now takes a `description` of 120 to 160 characters (T-1,
+ * ADR 0014), so the copy rewrites `lead="..."` into a description of that length (the text, then a fixed sentence, cut at 139 characters and closed) and makes the relative imports of the
+ * layout, the scripts and the public folder absolute, because the copy lives in a temp folder (which gets a link to node_modules). The fixture files themselves stay as they are.
+ */
+let siteCopy = null;
+function fixtureSite() {
+  if (siteCopy !== null) return siteCopy;
+  const dir = join(makeTempDir('proofline-site-'), 'site');
+  cpSync(SITE_SOURCE, dir, { recursive: true });
+  const filler = 'The page stands in a fixture site that tests the head of a page, and its description only needs the length that the guard accepts.';
+  const rewrite = (folder) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const file = join(folder, entry.name);
+      if (entry.isDirectory()) { rewrite(file); continue; }
+      let text = readFileSync(file, 'utf8');
+      text = text.replace(/'(?:\.\.\/)+(src|scripts)\//g, (_, top) => `'${root}/${top}/`);
+      text = text.replace(/'\.\.\/\.\.\/\.\.\/\.\.\/public'/, () => `'${join(root, 'public')}'`);
+      text = text.replace(/ lead="([^"]*)"/, (_, lead) => ` description="${`${lead} ${filler}`.slice(0, 139).replace(/[\s,;:]+$/, '')}."`);
+      writeFileSync(file, text);
+    }
+  };
+  rewrite(dir);
+  symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'), 'dir'); // the config imports `astro/config`
+  siteCopy = dir;
+  return dir;
+}
 
 function buildFixture(name, extraEnv = {}) {
   if (!builds.has(name)) {
     const out = makeTempDir('proofline-site-');
     const cache = makeTempDir('proofline-site-');
-    const r = spawnSync(process.execPath, ['node_modules/astro/bin/astro.mjs', 'build', '--root', SITE, '--outDir', out], {
+    const r = spawnSync(process.execPath, ['node_modules/astro/bin/astro.mjs', 'build', '--root', fixtureSite(), '--outDir', out], {
       cwd: root,
       env: { ...process.env, PROOFLINE_FIXTURE_CACHE: cache, ...extraEnv },
       encoding: 'utf8',
