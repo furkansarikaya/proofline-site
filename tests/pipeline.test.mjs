@@ -6,6 +6,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { load } from 'cheerio';
 import { renderPipeline, root } from './fixtures/pipeline/render.mjs';
+import * as geometry from '../src/lib/pipeline-geometry.ts';
 import { removeTempDirs, sweepStale } from './temp-dirs.mjs';
 
 sweepStale();
@@ -85,6 +86,24 @@ describe('pipeline diagram markup and styles', () => {
     const [rule] = cssRules(css).filter((r) => /var\(\s*--block\b/.test(r.body));
     assert.match(rule.selector, /pipeline-state-blocked/, 'the one use is in the blocked-slab rule of the diagram');
     assert.match(css, /pipeline-state-blocked/, 'the harness stylesheet includes pipeline.css');
+  });
+
+  it('the drawing is built from the shared geometry of src/lib/pipeline-geometry.ts', () => {
+    // The preview images (src/lib/og-image.ts) draw the same numbers, so the component imports them instead of computing its own copy (ADR 0014).
+    const $ = doc('en');
+    const drawn = (selector) => $(selector).toArray().map((el) => el.attribs.points);
+    const belt = $('.pipeline-belt polygon.pipeline-face').toArray().map((el) => el.attribs.points);
+    assert.deepEqual(belt, [geometry.belt.left, geometry.belt.right, geometry.belt.top], 'the belt faces are the geometry belt');
+    assert.equal($('.pipeline-dash').attr('points'), geometry.beltDash, 'the belt dash is the geometry dash');
+    assert.deepEqual(drawn('.pipeline-gate-back > polygon.pipeline-face').slice(0, 3), [geometry.gates[0].back.left, geometry.gates[0].back.right, geometry.gates[0].back.top]);
+    assert.equal($('.pipeline-gate').length, geometry.gates.length, 'one front group for each gate of the geometry');
+    assert.deepEqual(
+      $('.pipeline-label[text-anchor="end"]').toArray().slice(0, 5).map((el) => [el.attribs.x, el.attribs.y]),
+      geometry.gates.map((g) => [String(g.labelX), String(g.labelY)]),
+      'the gate labels sit at the geometry anchors',
+    );
+    assert.equal($('.pipeline-slab-finished .pipeline-check').attr('points'), geometry.check, 'the finished slab check mark is the geometry check');
+    assert.equal(geometry.GATES.length, 5);
   });
 
   it('the output holds no script, no on attribute and no SMIL element', () => {

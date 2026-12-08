@@ -10,8 +10,9 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rm
 import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { gzipSync } from 'node:zlib';
+import { crc32, gzipSync } from 'node:zlib';
 import { hashTree } from '../scripts/check-dist.mjs';
+import { ORIGIN, brand } from '../src/lib/meta.ts';
 import { readTarGz } from '../scripts/lib/tar.mjs';
 import { validateLock, validatePin } from '../scripts/lib/lock.mjs';
 import { SYNCED_SET, groupOf, roleOf } from '../scripts/lib/sync-set.mjs';
@@ -799,6 +800,18 @@ describe('repository hygiene and build wiring', () => {
    * A temp project that runs the build of package.json with stubs for the two tools: `astro` writes dist/index.html (the page is STUB_PAGE) and `pagefind` records its
    * arguments and exits with PAGEFIND_EXIT. The guard step is the real one, with a PROBES file whose PB-3 item has no result, so the outcome does not depend on the real PB-3 state.
    */
+  /** A home page with the complete share-preview head (T-1), so the social check of the guard step passes; `body` is the page text. */
+  function headPage(body) {
+    const description = 'A stub home page for the build test, with a head that holds every share tag and a description of the length the guard accepts for a page.';
+    const metas = [
+      ['name', 'description', description], ['property', 'og:title', brand('en')], ['property', 'og:description', description], ['property', 'og:type', 'website'], ['property', 'og:site_name', 'proofline'],
+      ['property', 'og:locale', 'en_US'], ['property', 'og:image', `${ORIGIN}/og/index.png`], ['property', 'og:image:width', '1200'], ['property', 'og:image:height', '630'], ['property', 'og:image:type', 'image/png'],
+      ['property', 'og:image:alt', 'proofline'], ['name', 'twitter:card', 'summary_large_image'], ['name', 'twitter:title', brand('en')], ['name', 'twitter:description', description],
+      ['name', 'twitter:image', `${ORIGIN}/og/index.png`], ['name', 'twitter:image:alt', 'proofline'],
+    ].map(([kind, name, value]) => `<meta ${kind}="${name}" content="${value}">`);
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>t</title>${metas.join('')}</head><body>${body}</body></html>`;
+  }
+
   function buildProject() {
     const scripts = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).scripts;
     const { dir, url } = lockedProject();
@@ -811,7 +824,24 @@ describe('repository hygiene and build wiring', () => {
     mkdirSync(join(dir, 'docs', 'product', 'site'), { recursive: true });
     cpSync(join(repo, 'tests', 'fixtures', 'guards', 'PROBES.md'), join(dir, 'docs', 'product', 'site', 'PROBES.md'));
     const stub = join(dir, 'node_modules', '.bin', 'astro');
-    writeFileSync(stub, `#!/bin/sh\necho ran > astro-ran\nif [ -d ".cache/sync/${COMMIT}" ]; then echo yes > astro-saw-cache; fi\nmkdir -p dist\nprintf '%s\\n' "\${STUB_PAGE:-<p>built</p>}" > dist/index.html\n`);
+    // The stub writes the page of the head and the image it names (a whole PNG of 1200 by 630: signature, IHDR, one IDAT and IEND, each chunk with its CRC), as the real astro step does.
+    const chunk = (type, data) => {
+      const head = Buffer.alloc(8);
+      head.writeUInt32BE(data.length, 0);
+      head.write(type, 4, 'latin1');
+      const crc = Buffer.alloc(4);
+      crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+      return Buffer.concat([head, data, crc]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(1200, 0);
+    ihdr.writeUInt32BE(630, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 2;
+    const whole = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', Buffer.alloc(16)), chunk('IEND', Buffer.alloc(0))]);
+    writeFileSync(join(dir, 'stub-og.png'), whole);
+    writeFileSync(join(dir, 'stub-page.html'), `${headPage('<p>built</p>')}\n`);
+    writeFileSync(stub, `#!/bin/sh\necho ran > astro-ran\nif [ -d ".cache/sync/${COMMIT}" ]; then echo yes > astro-saw-cache; fi\nmkdir -p dist/og\ncp stub-og.png dist/og/index.png\nif [ -n "\${STUB_PAGE:-}" ]; then printf '%s\\n' "$STUB_PAGE" > dist/index.html; else cp stub-page.html dist/index.html; fi\n`);
     chmodSync(stub, 0o755);
     const search = join(dir, 'node_modules', '.bin', 'pagefind');
     writeFileSync(search, `#!/bin/sh\necho "$@" > pagefind-ran\nif [ ! -f dist/index.html ]; then echo "pagefind: no dist" >&2; exit 3; fi\nif [ "\${PAGEFIND_EXIT:-0}" != 0 ]; then echo "pagefind: stub failure" >&2; fi\nexit "\${PAGEFIND_EXIT:-0}"\n`);
@@ -842,7 +872,7 @@ describe('repository hygiene and build wiring', () => {
 
     // AC-10: a failing page fails the build after the astro step, and the output names the page and the pattern.
     rmSync(join(dir, 'astro-ran'));
-    const failing = build(url, { STUB_PAGE: '<p>Install in 5 minutes</p>' });
+    const failing = build(url, { STUB_PAGE: headPage('<p>Install in 5 minutes</p>') });
     assert.notEqual(failing.status, 0, 'a page that states an install time fails the build');
     assert.ok(existsSync(join(dir, 'astro-ran')), 'the failure came after the astro step');
     assert.match(failing.stdout, /^\/: install-time text "5 minutes" matches /m);

@@ -52,6 +52,8 @@ export function pinnedSpan(page: string, readmeSpans: readonly string[], span: s
 export interface GetStartedContent {
   readonly title: string;
   readonly lead: string;
+  /** The meta description (ADR 0014 point 6): hand-written, 120 to 160 characters. */
+  readonly description: string;
   readonly claude: { readonly intro: string };
   readonly codex: { readonly intro: string };
   readonly first: { readonly heading: string; readonly intro: string; readonly skills: { readonly before: string; readonly after: string } };
@@ -59,7 +61,7 @@ export interface GetStartedContent {
 }
 
 // Every key of a get-started content file is text with something in it.
-const TEXT_KEYS = ['title', 'lead', 'claude.intro', 'codex.intro', 'first.heading', 'first.intro', 'first.skills.before', 'first.skills.after', 'measured'];
+const TEXT_KEYS = ['title', 'lead', 'description', 'claude.intro', 'codex.intro', 'first.heading', 'first.intro', 'first.skills.before', 'first.skills.after', 'measured'];
 
 /** Checks that every key of a get-started content file is text that is not empty or only white space, so a typo can never print an empty paragraph; throws `get-started content: missing <key>`. */
 export function readGetStartedContent(frontmatter: unknown): GetStartedContent {

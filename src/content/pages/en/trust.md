@@ -1,6 +1,7 @@
 ---
 title: "Trust"
 lead: "A script, not a prompt, stops a claim that has no proof. Here is one such case, the version the figures come from, and the limits."
+description: "See the case where a script blocked a claim with no proof, the proofline version the figures on this site come from, and the limits the project states itself."
 case:
   heading: "A claim a script blocked"
   intro: "From the proof page, quoted as written:"

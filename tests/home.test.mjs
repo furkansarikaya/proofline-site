@@ -227,6 +227,7 @@ describe('home helpers', () => {
     const source = frontmatterOf('en');
     for (const [path, broken] of [
       ['lead', { ...source, lead: undefined }],
+      ['description', { ...source, description: undefined }],
       ['headline.ink', { ...source, headline: { muted: 'x' } }],
       ['run.steps', { ...source, run: { ...source.run, steps: ['a', 'b'] } }],
       ['limits.readme', { ...source, limits: { ...source.limits, readme: 3 } }],
@@ -241,7 +242,7 @@ describe('home helpers', () => {
     const source = frontmatterOf('en');
     // The text keys as the content file holds them, written out here and not read from the code under test; the check below ties the list to the file.
     const TEXT = [
-      'lead', 'headline.muted', 'headline.ink', 'note', 'run.heading.before', 'run.heading.ink', 'run.heading.after', 'excerpt.caption', 'excerpt.source',
+      'lead', 'description', 'headline.muted', 'headline.ink', 'note', 'run.heading.before', 'run.heading.ink', 'run.heading.after', 'excerpt.caption', 'excerpt.source',
       'docs.before', 'docs.concepts', 'docs.middle', 'docs.skills', 'docs.after', 'limits.before', 'limits.site', 'limits.middle', 'limits.readme', 'limits.after',
     ];
     const EMPTY_OK = ['run.heading.before', 'run.heading.after'];
@@ -589,13 +590,14 @@ describe('home pages', { timeout: 120000 }, () => {
     for (const [lang] of PAGES) {
       const $ = page(lang);
       assert.equal($('title').text(), TITLE[lang], `${lang}: title`);
-      assert.equal($('meta[property="og:title"]').attr('content'), TITLE[lang], `${lang}: og:title`);
+      assert.equal($('meta[property="og:title"]').attr('content'), TITLE[lang], `${lang}: og:title is the name and the phrase (a home page has no page title)`);
       const description = $('meta[name="description"]').attr('content');
       assert.equal($('meta[property="og:description"]').attr('content'), description, `${lang}: og:description equals the description`);
+      assert.equal($('meta[name="twitter:description"]').attr('content'), description, `${lang}: twitter:description equals the description`);
       const length = Array.from(description).length;
-      assert.ok(length >= 70 && length <= 160, `${lang}: the description has ${length} characters`);
-      assert.ok(description.includes('proofline') && description.endsWith(`${TITLE[lang]}.`), `${lang}: the description carries the name and the phrase`);
-      assert.ok(description.startsWith(frontmatterOf(lang).lead.slice(0, 40)), `${lang}: the description starts with the lead of the content file`);
+      assert.ok(length >= 120 && length <= 160, `${lang}: the description has ${length} characters`);
+      assert.equal(description, frontmatterOf(lang).description, `${lang}: the description is the key of the content file`);
+      assert.ok(description.includes('proofline') && !description.endsWith(`${TITLE[lang]}.`), `${lang}: the description names proofline and has no brand suffix`);
       const blocks = $('script[type="application/ld+json"]');
       assert.equal(blocks.length, 1, `${lang}: one JSON-LD block`);
       const data = JSON.parse(blocks.text());
@@ -612,8 +614,14 @@ describe('home pages', { timeout: 120000 }, () => {
       const $ = page(lang);
       assert.deepEqual($('link[rel="alternate"]').toArray().map((el) => [el.attribs.hreflang, el.attribs.href]), alternates, `${lang}: the reciprocal alternates`);
       assert.equal($('link[rel="canonical"]').attr('href'), `https://proofline.technology${path}`, `${lang}: canonical`);
-      assert.equal($('meta[property="og:image"]').attr('content'), 'https://proofline.technology/og-default.png', `${lang}: og:image`);
-      assert.equal($('meta[property="og:image:alt"]').attr('content'), TITLE[lang], `${lang}: the image alternative text is localised`);
+      const image = `https://proofline.technology/og${path}index.png`;
+      assert.equal($('meta[property="og:image"]').attr('content'), image, `${lang}: og:image is the generated card of the home page`);
+      assert.equal($('meta[name="twitter:image"]').attr('content'), image, `${lang}: twitter:image equals og:image`);
+      const headline = frontmatterOf(lang).headline;
+      assert.equal($('meta[property="og:image:alt"]').attr('content'), `proofline: ${headline.muted} ${headline.ink}`, `${lang}: the image alternative text is the name and the headline`);
+      assert.equal($('meta[property="og:url"]').attr('content'), `https://proofline.technology${path}`, `${lang}: og:url is the canonical address`);
+      assert.equal($('meta[property="og:locale"]').attr('content'), lang === 'en' ? 'en_US' : 'tr_TR', `${lang}: og:locale`);
+      assert.equal($('meta[property="og:locale:alternate"]').attr('content'), lang === 'en' ? 'tr_TR' : 'en_US', `${lang}: og:locale:alternate names the other language`);
       const language = $('header #b-lang');
       assert.equal(language.length, 1, `${lang}: one language link`);
       assert.equal(language.attr('href'), lang === 'en' ? '/tr/' : '/', `${lang}: the language link leads to the other home page`);

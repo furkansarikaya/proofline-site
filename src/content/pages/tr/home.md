@@ -1,8 +1,9 @@
 ---
 translatedFrom:
   page: "src/content/pages/en/home.md"
-  hash: "771137c42d406fd7703aa3ea0b1501d260b90b38c639f77330ab4513add56733"
+  hash: "31d691e9cd2cd5558770dfa96b3df24ab093cdbdd5dc6cda9dd6edc68158d17c"
 lead: "proofline, Claude Code ve Codex için deterministik bir mühendislik ekibi; bir ajanın gerçek kodu değiştirmesine izin veren geliştiriciler için."
+description: "proofline, Claude Code ve Codex için deterministik bir mühendislik ekibidir: kanıtı olmayan bir iddiayı prompt değil, bir script engeller."
 headline:
   muted: "Dayanaksız iddiayı"
   ink: "bir script engeller."

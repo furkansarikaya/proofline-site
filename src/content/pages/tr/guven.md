@@ -1,9 +1,10 @@
 ---
 translatedFrom:
   page: "src/content/pages/en/trust.md"
-  hash: "530753733e06fdc25e85a1a834d5973bfc8be3f1eb50e5a0c34fa6083af1021c"
+  hash: "4cee0af6306fd873c70cdf94c3b3e223e34d4edcb0bb8975a4a8e77ffff897bb"
 title: "Güven"
 lead: "Prompt değil bir script, dayanağı olmayan iddiayı engeller. Burada böyle bir örnek, rakamların geldiği sürüm ve sınırlar var."
+description: "Kanıtı olmayan bir iddiayı bir script'in engellediği örneği, sitedeki rakamların geldiği proofline sürümünü ve projenin kendi belirttiği sınırları görün."
 case:
   heading: "Bir script'in engellediği iddia"
   intro: "Aşağıdaki alıntı, İngilizce kaynaktan, proof sayfasından olduğu gibi alınmıştır:"

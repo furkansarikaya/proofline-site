@@ -414,16 +414,16 @@ it('agents page: both pages carry the language, one H1 equal to the title and th
     assert.equal(squash($('h1').text()), frontmatterOf(lang).title, `${label}: the H1 is the title of the content file`);
     assert.equal(Array.from(H1[lang]).length, lang === 'en' ? 21 : 20, `${label}: the title length`);
     assert.equal($('title').text(), TITLE[lang], `${label}: the title is the page title and the suffix`);
-    assert.equal($('meta[property="og:title"]').attr('content'), TITLE[lang], `${label}: og:title is the title`);
+    assert.equal($('meta[property="og:title"]').attr('content'), `${H1[lang]} · proofline`, `${label}: og:title is the title and the name`);
     for (const text of [$('title').text(), $('meta[property="og:title"]').attr('content'), ...$('h1, h2, h3, h4, h5, h6').toArray().map((el) => $(el).text())]) {
       assert.doesNotMatch(text.toLocaleLowerCase('tr'), /evidence|kan[ıi]t/, `${label}: "${squash(text)}" does not hold the evidence word`);
     }
-    // The lead is 70 to 160 characters and the description is built from it, the name and the phrase.
-    const lead = frontmatterOf(lang).lead;
-    assert.ok(Array.from(lead).length >= 70 && Array.from(lead).length <= 160, `${label}: the lead is ${Array.from(lead).length} characters`);
+    // The description is the hand-written key of the content file (T-1, ADR 0014): 120 to 160 characters, the same in the three tags.
     const description = $('meta[name="description"]').attr('content') ?? '';
-    assert.ok(Array.from(description).length >= 70 && Array.from(description).length <= 160, `${label}: the description is ${Array.from(description).length} characters`);
-    assert.equal(description, `${lead} ${PHRASE[lang]}.`, `${label}: the description is the lead and the name with the phrase`);
+    assert.ok(Array.from(description).length >= 120 && Array.from(description).length <= 160, `${label}: the description is ${Array.from(description).length} characters`);
+    assert.equal(description, frontmatterOf(lang).description, `${label}: the description is the key of the content file`);
+    assert.equal($('meta[property="og:description"]').attr('content'), description, `${label}: og:description is the description`);
+    assert.equal($('meta[name="twitter:description"]').attr('content'), description, `${label}: twitter:description is the description`);
     assert.deepEqual($('h2').toArray().map((el) => squash($(el).text())), HEADINGS[lang], `${label}: the headings in order`);
     assert.deepEqual($('main h1, main h2, main h3, main h4, main h5, main h6').toArray().map((el) => el.tagName), ['h1', 'h2', 'h2', 'h2'], `${label}: the heading levels do not skip`);
     assert.equal(address, AGENTS_PAGE[lang], `${label}: the address`);
@@ -967,7 +967,7 @@ it('agents page: no sentence outside the Codex limit claims Codex is verified fo
     assert.equal(body.includes(facts.codex_sentence), false, `${label}: the scanned body holds no quoted sentence`);
     assert.equal(body.includes('doğrulanmadı') || body.includes('not yet verified'), false, `${label}: the scanned body holds no limit text of either language`);
     assert.ok(scanned.some((text) => text === copy('title').text() && text.includes(H1[lang])), `${label}: the scanned texts hold the title`);
-    assert.ok(scanned.includes(`${content.lead} ${PHRASE[lang]}.`), `${label}: the scanned texts hold the description`);
+    assert.ok(scanned.includes(content.description), `${label}: the scanned texts hold the description`);
     for (const text of scanned) assert.deepEqual(claimsIn(text), [], `${label}: no claim outside the limit, near "${claimAt(text)}"`);
     // The same texts of the page with the limit in it: the claim words are there, so the limit is the only place that holds them.
     assert.ok(claimsIn(squash($('body').text())).length >= 1, `${label}: the page with the limit holds the claim words of the limit`);
@@ -1089,11 +1089,11 @@ it('agents page: readAgentsContent rejects a missing, non-text or empty value of
 it('agents page: every prop of both page files is passed and observed', async () => {
   const expected = {
     en: {
-      base: { path: '"/claude-code-and-codex/"', title: "{{ kind: 'site', text: content.title }}", lead: '{content.lead}' },
+      base: { path: '"/claude-code-and-codex/"', title: "{{ kind: 'site', text: content.title }}", description: '{content.description}' },
       agents: { lang: '"en"', content: '{content}', facts: '{facts}' },
     },
     tr: {
-      base: { path: '"/tr/claude-code-ve-codex/"', title: "{{ kind: 'site', text: content.title }}", lead: '{content.lead}', source: "{{ kind: 'site', translatedFrom: frontmatter.translatedFrom }}" },
+      base: { path: '"/tr/claude-code-ve-codex/"', title: "{{ kind: 'site', text: content.title }}", description: '{content.description}', source: "{{ kind: 'site', translatedFrom: frontmatter.translatedFrom }}" },
       agents: { lang: '"tr"', content: '{content}', facts: '{facts}' },
     },
   };
@@ -1133,8 +1133,8 @@ it('agents page: every prop of both page files is passed and observed', async ()
     // title: the page title and the suffix.
     assert.equal($('title').text(), TITLE[lang], `${address}: title decides the head title`);
     assert.equal($('title').text().startsWith(`${content.title} | `), true, `${address}: the head title starts with the title of the content file`);
-    // lead: the description.
-    assert.equal($('meta[name="description"]').attr('content'), `${content.lead} ${PHRASE[lang]}.`, `${address}: lead decides the description`);
+    // description: the description.
+    assert.equal($('meta[name="description"]').attr('content'), content.description, `${address}: description decides the description`);
     // lang (AgentsPage), content, facts: the body.
     assert.equal(squash($('h1').text()), content.title, `${address}: content decides the heading`);
     assert.equal(squash($('main .gs-lead').text()), content.lead, `${address}: content decides the lead paragraph`);

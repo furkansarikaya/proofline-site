@@ -19,6 +19,13 @@ import { makeTempDir } from './temp-dirs.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const archive = JSON.parse(readFileSync(join(root, 'tests', 'fixtures', 'synced', 'archive.json'), 'utf8'));
+// The fixture pages are a few words long, and the meta description of a page is derived from its text (ADR 0014: 120 to 160 characters, a page with too little text fails the build), so each
+// page of the fixture gets one more paragraph here, before the lock is built; the Turkish guides get a Turkish one after their blob ids are filled in.
+const PAD = { en: 'This fixture page has one more paragraph, so that the description of the page can be derived from whole sentences of its own text.', tr: 'Bu örnek sayfada bir paragraf daha var; sayfanın açıklaması kendi cümlelerinden çıkarılabilsin diye eklendi ve yeterince uzundur.' };
+const PAGE_FILE = /^(docs\/.*|skills\/[^/]+\/SKILL)\.md$/;
+const padded = (files) => Object.fromEntries(Object.entries(files).map(([path, text]) => [path, PAGE_FILE.test(path) ? `${text.trimEnd()}\n\n${PAD.en}\n` : text]));
+const padTr = (text) => `${text.trimEnd()}\n\n${PAD.tr}\n`;
+
 const lock = JSON.parse(readFileSync(join(root, 'sync', 'lock.json'), 'utf8'));
 const pin = JSON.parse(readFileSync(join(root, 'sync', 'pin.json'), 'utf8'));
 const ASTRO = join(root, 'node_modules', 'astro', 'bin', 'astro.mjs');
@@ -60,10 +67,10 @@ function pairOf(path) {
 // ---- helpers: fixture archives, builds ----------------------------------------------------------------------------------------------------------------
 
 function fixtureFiles(daily) {
-  const files = { ...archive.files };
+  const files = padded({ ...archive.files });
   const fill = (text) => text.replace(/\{\{blob:([^}]+)\}\}/g, (_, path) => blobId(Buffer.from(files[path])));
-  files['docs/guides/tr/gunluk-kullanim.md'] = fill(archive.turkish.daily[daily]);
-  files['docs/guides/tr/prompt-katalogu.md'] = fill(archive.turkish.prompt);
+  files['docs/guides/tr/gunluk-kullanim.md'] = padTr(fill(archive.turkish.daily[daily]));
+  files['docs/guides/tr/prompt-katalogu.md'] = padTr(fill(archive.turkish.prompt));
   return files;
 }
 
@@ -72,6 +79,7 @@ function fixtureProject(files) {
   const dir = makeTempDir('proofline-site-synced-');
   cpSync(join(root, 'src'), join(dir, 'src'), { recursive: true });
   cpSync(join(root, 'scripts'), join(dir, 'scripts'), { recursive: true });
+  cpSync(join(root, 'public'), join(dir, 'public'), { recursive: true }); // the preview images read their fonts from public/fonts (T-1)
   for (const name of ['astro.config.mjs', 'package.json']) cpSync(join(root, name), join(dir, name));
   linkModules(dir);
   for (const name of readdirSync(join(dir, 'src', 'pages'))) {
@@ -107,7 +115,7 @@ function fixture(variant) {
 /** A project folder of the real site: the source, the committed pin and lock and the primed cache. It gets its own `.astro` folder, so a build here never races with a build of another test file. */
 function realProject() {
   const dir = makeTempDir('proofline-site-synced-');
-  for (const name of ['src', 'scripts', 'sync']) cpSync(join(root, name), join(dir, name), { recursive: true });
+  for (const name of ['src', 'scripts', 'sync', 'public']) cpSync(join(root, name), join(dir, name), { recursive: true });
   for (const name of ['astro.config.mjs', 'package.json']) cpSync(join(root, name), join(dir, name));
   linkModules(dir);
   symlinkSync(join(root, '.cache'), join(dir, '.cache'));
@@ -149,6 +157,10 @@ describe('Turkish guides', () => {
       const { translatedFrom } = transformDocument(path, sourceOf(path));
       assert.ok(!/translated-from:\s*docs\//.test($.html()) && !$.html().includes(translatedFrom.blob) && !$.html().includes('<!--'), `${address}: the header line is nowhere in the page`);
       assert.equal($('[role="note"]').length, 0, `${address}: at the candidate pin the guide is fresh, so it has no note`);
+      // The first paragraph of a Turkish guide is the notice that names its English source and the header line; the meta description is made from the text after it (ADR 0014 point 6).
+      const description = $('meta[name="description"]').attr('content') ?? '';
+      assert.ok(description.length > 0 && !description.includes('translated-from') && !description.includes('.md'), `${address}: the description is not the translation notice: ${description}`);
+      assert.equal($('meta[property="og:description"]').attr('content'), description, `${address}: og:description equals the description`);
     }
     assert.equal(htmlOf(out, siteAddress('docs/guides/tr/gunluk-kullanim.md'))('title').text(), `Günlük kullanım | ${BRAND_TR}`, 'the first guide reads as the task writes it');
   });
@@ -293,7 +305,7 @@ describe('guide pairs', () => {
     assert.ok(!htmlOf(bare.out, '/docs/concepts/workflow/')('[href]').toArray().some((el) => /^\/tr\/docs\/?$/.test(el.attribs.href)), 'and no page links to the missing /tr/docs/');
     // once the target is built the link is printed: a fixture site with a page at /tr/docs/
     const dir = fixtureProject(fixtureFiles('fresh'));
-    put(join(dir, 'src', 'pages', 'tr', 'docs', 'index.astro'), "---\nimport Base from '../../../layouts/Base.astro';\n---\n<Base path=\"/tr/docs/\" title={{ kind: 'site', text: 'Belgeler' }} lead=\"The Turkish docs home of the fixture, added only to prove the language link.\"><h1>Belgeler</h1></Base>\n");
+    put(join(dir, 'src', 'pages', 'tr', 'docs', 'index.astro'), "---\nimport Base from '../../../layouts/Base.astro';\n---\n<Base path=\"/tr/docs/\" title={{ kind: 'site', text: 'Belgeler' }} description=\"The Turkish docs home of the fixture, added only to prove the language link, with a description of the length that the build accepts for a page.\"><h1>Belgeler</h1></Base>\n");
     const withHome = build(dir);
     assert.equal(withHome.status, 0, `the build exits 0: ${withHome.output.slice(-600)}`);
     assert.equal(htmlOf(withHome.out, '/docs/concepts/workflow/')('a#b-lang').attr('href'), '/tr/docs/', 'an unpaired page links to /tr/docs/ once it is built');

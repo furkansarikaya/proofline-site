@@ -64,9 +64,7 @@ const MENU_LABELS = {
 };
 /** The pages the menu rule is read on: the four site pages in both languages and the not-found page; every other built page is read as well. */
 const MENU_PAGES = ['index.html', 'tr/index.html', 'get-started/index.html', 'tr/baslarken/index.html', 'claude-code-and-codex/index.html', 'tr/claude-code-ve-codex/index.html', 'contact/index.html', 'tr/iletisim/index.html', '404.html'];
-const TEXT_KEYS = ['title', 'lead', 'paragraph', 'links.github', 'links.linkedin', 'links.medium', 'links.email'];
-/** The longest lead that is not cut when the description suffix is added (ADR 0002 point 7: 160 characters less the suffix of 71 and 74 characters). */
-const LEAD_MAX = { en: 89, tr: 86 };
+const TEXT_KEYS = ['title', 'lead', 'description', 'paragraph', 'links.github', 'links.linkedin', 'links.medium', 'links.email'];
 const CONTENT_FILE = { en: 'src/content/pages/en/contact.md', tr: 'src/content/pages/tr/iletisim.md' };
 const PAGE_FILE = { en: 'src/pages/contact/index.astro', tr: 'src/pages/tr/iletisim/index.astro' };
 const OTHER_PAGES = ['get-started/index.html', 'tr/baslarken/index.html', 'claude-code-and-codex/index.html', 'tr/claude-code-ve-codex/index.html'];
@@ -637,8 +635,8 @@ function elementsOfTree(node, parent = null, index = 0, found = []) {
 
 /** The explicit props of the two component renders: plain words, and words that hold characters HTML treats as markup (they must come out as text). */
 const PROP_SETS = {
-  plain: { title: 'The props title', lead: 'The props lead', paragraph: 'A paragraph that the props set.', links: { github: 'GH text', linkedin: 'LI text', medium: 'MD text', email: 'Mail word' } },
-  escaped: { title: 'A & B <i>x</i> "q"', lead: 'L', paragraph: 'P & <b>not bold</b> \'s', links: { github: 'G<', linkedin: 'L&', medium: '"M"', email: "E'" } },
+  plain: { title: 'The props title', lead: 'The props lead', description: 'The props description', paragraph: 'A paragraph that the props set.', links: { github: 'GH text', linkedin: 'LI text', medium: 'MD text', email: 'Mail word' } },
+  escaped: { title: 'A & B <i>x</i> "q"', lead: 'L', description: 'D & <b>d</b>', paragraph: 'P & <b>not bold</b> \'s', links: { github: 'G<', linkedin: 'L&', medium: '"M"', email: "E'" } },
 };
 
 /** The kinds of bad value of a key: missing, not text, empty, white space only (the same kinds as the helper test). */
@@ -1176,17 +1174,18 @@ it('contact: both pages carry the language, one H1 equal to the title and the su
     assert.equal($('main h1').length, 1, `${address}: the H1 is in main`);
     assert.equal(squash($('h1').text()), H1[lang], `${address}: the H1 text`);
     assert.equal($('title').text(), TITLE[lang], `${address}: the title is the page title and the suffix`);
-    assert.equal($('meta[property="og:title"]').attr('content'), TITLE[lang], `${address}: og:title is the title`);
+    assert.equal($('meta[property="og:title"]').attr('content'), `${H1[lang]} · proofline`, `${address}: og:title is the title and the name`);
     for (const text of [$('title').text(), $('meta[property="og:title"]').attr('content'), $('main').text()]) {
       assert.doesNotMatch(text.toLocaleLowerCase('tr'), /evidence|kan[ıi]t/, `${address}: the page does not hold the evidence word`);
     }
     const content = frontmatterOf(CONTENT_FILE[lang]);
     assert.equal(content.title, H1[lang], `${address}: the content title is the page title`);
-    const length = Array.from(content.lead).length;
-    assert.ok(length >= 1 && length <= LEAD_MAX[lang], `${address}: the lead is ${length} characters, at most ${LEAD_MAX[lang]}`);
+    assert.ok(Array.from(content.lead).length >= 1, `${address}: the lead is not empty`);
     const description = $('meta[name="description"]').attr('content') ?? '';
-    assert.equal(description, `${squash(content.lead)} ${PHRASE[lang]}.`, `${address}: the description is the lead and the suffix, not cut`);
-    assert.ok(Array.from(description).length >= 70 && Array.from(description).length <= 160, `${address}: the description is 70 to 160 characters`);
+    assert.equal(description, squash(content.description), `${address}: the description is the hand-written key of the content file (T-1, ADR 0014)`);
+    assert.ok(Array.from(description).length >= 120 && Array.from(description).length <= 160, `${address}: the description is 120 to 160 characters`);
+    assert.equal($('meta[property="og:description"]').attr('content'), description, `${address}: og:description is the description`);
+    assert.equal($('meta[name="twitter:description"]').attr('content'), description, `${address}: twitter:description is the description`);
     // One short paragraph, and the H1 is the only heading.
     assert.equal($('main p').length, 1, `${address}: one paragraph in main`);
     assert.equal(squash($('main p').text()), squash(content.paragraph), `${address}: the paragraph is the content key`);
@@ -1715,7 +1714,7 @@ it('contact: the Turkish page is Turkish prose with its letters intact and the E
   assert.match(trProse, /[çğıöşüÇĞİÖŞÜ]|(?<![\p{L}])(ve|bir|için|ile|ya|da|yok)(?![\p{L}])/u, 'the Turkish paragraph reads as Turkish');
   // Each prose key of the Turkish file reads as Turkish.
   const tr = frontmatterOf(CONTENT_FILE['tr']);
-  for (const key of ['title', 'lead', 'paragraph', 'links.email']) {
+  for (const key of ['title', 'lead', 'description', 'paragraph', 'links.email']) {
     assert.match(get(tr, key), /[çğıöşüÇĞİÖŞÜ]|(?<![\p{L}])(ve|bir|için|sonra|ile|olan|yerine|içinde|veya|ya|da|yok|posta)(?![\p{L}])/iu, `${key} reads as Turkish`);
   }
   // The English page holds no Turkish prose: no Turkish letter and no Turkish function word in main, the head or the content file.
@@ -1727,7 +1726,7 @@ it('contact: the Turkish page is Turkish prose with its letters intact and the E
   }
   // The Turkish page is not the English text with Turkish headings: every prose key differs, no English paragraph is repeated, and few words are shared.
   const en = frontmatterOf(CONTENT_FILE['en']);
-  for (const key of ['title', 'lead', 'paragraph', 'links.email']) assert.notEqual(get(tr, key), get(en, key), `${key} is written in Turkish, not copied`);
+  for (const key of ['title', 'lead', 'description', 'paragraph', 'links.email']) assert.notEqual(get(tr, key), get(en, key), `${key} is written in Turkish, not copied`);
   assert.notEqual(proseOf(enPage), trProse, 'the paragraphs differ');
   assert.notEqual(enPage('h1').text(), trPage('h1').text(), 'the headings differ');
   const wordsOf = (text) => text.toLocaleLowerCase('tr').match(/[\p{L}]+/gu) ?? [];
@@ -1829,7 +1828,7 @@ it('contact: readContactContent rejects a missing, non-text or empty value of ev
   assert.equal(readContactContent(source), source, 'the real English file passes and is returned as it is');
   const tr = frontmatterOf(CONTENT_FILE['tr']);
   assert.equal(readContactContent(tr), tr, 'the Turkish file passes and is returned as it is, with its translatedFrom stamp');
-  assert.deepEqual(Object.keys(tr).sort(), ['lead', 'links', 'paragraph', 'title', 'translatedFrom'], 'the Turkish file holds the stamp besides the keys');
+  assert.deepEqual(Object.keys(tr).sort(), ['description', 'lead', 'links', 'paragraph', 'title', 'translatedFrom'], 'the Turkish file holds the stamp besides the keys');
   for (const [name, from] of [['English', source], ['Turkish', tr]]) {
     for (const key of TEXT_KEYS) {
       assert.throws(() => readContactContent(withValue(key, undefined, from)), named(key), `${name} ${key}: a missing key is named`);
@@ -1884,9 +1883,9 @@ it('contact: readContactContent rejects a missing, non-text or empty value of ev
 
 it('contact: every prop of both page files is passed and observed', () => {
   const expected = {
-    en: { base: { path: '"/contact/"', title: "{{ kind: 'site', text: content.title }}", lead: '{content.lead}' }, page: { content: '{content}' } },
+    en: { base: { path: '"/contact/"', title: "{{ kind: 'site', text: content.title }}", description: '{content.description}' }, page: { content: '{content}' } },
     tr: {
-      base: { path: '"/tr/iletisim/"', title: "{{ kind: 'site', text: content.title }}", lead: '{content.lead}', source: "{{ kind: 'site', translatedFrom: frontmatter.translatedFrom }}" },
+      base: { path: '"/tr/iletisim/"', title: "{{ kind: 'site', text: content.title }}", description: '{content.description}', source: "{{ kind: 'site', translatedFrom: frontmatter.translatedFrom }}" },
       page: { content: '{content}' },
     },
   };
@@ -1925,8 +1924,8 @@ it('contact: every prop of both page files is passed and observed', () => {
     assert.deepEqual($('header nav a[aria-current="page"]').toArray().map((a) => a.attribs.href), [address], `${address}: the entry of the page is marked`);
     // title: the text of the title is the content title with the suffix.
     assert.equal($('title').text(), TITLE[lang], `${address}: the title`);
-    // lead: the description starts with the lead of the content file.
-    assert.equal($('meta[name="description"]').attr('content'), `${squash(content.lead)} ${PHRASE[lang]}.`, `${address}: the description is built from the lead of the content file`);
+    // description: the description is the key of the content file.
+    assert.equal($('meta[name="description"]').attr('content'), squash(content.description), `${address}: the description is the description of the content file`);
     assert.equal($('meta[name="description"]').attr('content'), builtPage('meta[name="description"]').attr('content'), `${address}: the description is the one of the build`);
     // content: the heading, the paragraph and the four rows come from the content file of the language.
     assert.equal($('h1').text(), content.title, `${address}: the heading comes from the content file of the language`);

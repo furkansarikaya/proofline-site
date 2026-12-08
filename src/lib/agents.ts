@@ -38,6 +38,8 @@ export function agentsFacts(page: string, root: string = process.cwd()): AgentsF
 export interface AgentsContent {
   readonly title: string;
   readonly lead: string;
+  /** The meta description (ADR 0014 point 6): hand-written, 120 to 160 characters. */
+  readonly description: string;
   readonly claude: { readonly intro: string };
   readonly codex: { readonly intro: string };
   readonly both: { readonly heading: string; readonly before: string; readonly after: string };
@@ -47,7 +49,7 @@ export interface AgentsContent {
 }
 
 /** The keys of the content file of every language. */
-export const TEXT_KEYS: readonly string[] = ['title', 'lead', 'claude.intro', 'codex.intro', 'both.heading', 'both.before', 'both.after', 'start.intro', 'start.link', 'limit.source'];
+export const TEXT_KEYS: readonly string[] = ['title', 'lead', 'description', 'claude.intro', 'codex.intro', 'both.heading', 'both.before', 'both.after', 'start.intro', 'start.link', 'limit.source'];
 /** The keys only the Turkish file has: it shows a translation of the Codex sentence before the English original, which the English file never needs. */
 export const TURKISH_KEYS: readonly string[] = ['limit.original', 'limit.translation'];
 

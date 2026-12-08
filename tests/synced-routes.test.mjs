@@ -19,6 +19,13 @@ import { makeTempDir } from './temp-dirs.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const archive = JSON.parse(readFileSync(join(root, 'tests', 'fixtures', 'synced', 'archive.json'), 'utf8'));
+// The fixture pages are a few words long, and the meta description of a page is derived from its text (ADR 0014: 120 to 160 characters, a page with too little text fails the build), so each
+// page of the fixture gets one more paragraph here, before the lock is built; the Turkish guides get a Turkish one after their blob ids are filled in.
+const PAD = { en: 'This fixture page has one more paragraph, so that the description of the page can be derived from whole sentences of its own text.', tr: 'Bu örnek sayfada bir paragraf daha var; sayfanın açıklaması kendi cümlelerinden çıkarılabilsin diye eklendi ve yeterince uzundur.' };
+const PAGE_FILE = /^(docs\/.*|skills\/[^/]+\/SKILL)\.md$/;
+const padded = (files) => Object.fromEntries(Object.entries(files).map(([path, text]) => [path, PAGE_FILE.test(path) ? `${text.trimEnd()}\n\n${PAD.en}\n` : text]));
+const padTr = (text) => `${text.trimEnd()}\n\n${PAD.tr}\n`;
+
 const lock = JSON.parse(readFileSync(join(root, 'sync', 'lock.json'), 'utf8'));
 const pin = JSON.parse(readFileSync(join(root, 'sync', 'pin.json'), 'utf8'));
 const BRAND = 'proofline: a deterministic engineering team for Claude Code and Codex';
@@ -40,10 +47,10 @@ const htmlOf = (dist, address) => {
 
 /** The files of the fixture archive with the Turkish guides filled in (the blob placeholders become the blob ids of the English files). */
 function fixtureFiles({ daily = 'fresh', extra = {} } = {}) {
-  const files = { ...archive.files, ...extra };
+  const files = padded({ ...archive.files, ...extra });
   const fill = (text) => text.replace(/\{\{blob:([^}]+)\}\}/g, (_, path) => blobId(Buffer.from(files[path])));
-  files['docs/guides/tr/gunluk-kullanim.md'] = fill(archive.turkish.daily[daily]);
-  files['docs/guides/tr/prompt-katalogu.md'] = fill(archive.turkish.prompt);
+  files['docs/guides/tr/gunluk-kullanim.md'] = padTr(fill(archive.turkish.daily[daily]));
+  files['docs/guides/tr/prompt-katalogu.md'] = padTr(fill(archive.turkish.prompt));
   return files;
 }
 
@@ -74,6 +81,7 @@ function fixtureProject(files) {
   const dir = makeTempDir('proofline-site-synced-');
   cpSync(join(root, 'src'), join(dir, 'src'), { recursive: true });
   cpSync(join(root, 'scripts'), join(dir, 'scripts'), { recursive: true });
+  cpSync(join(root, 'public'), join(dir, 'public'), { recursive: true }); // the preview images read their fonts from public/fonts (T-1)
   for (const name of ['astro.config.mjs', 'package.json']) cpSync(join(root, name), join(dir, name));
   linkModules(dir);
   for (const name of readdirSync(join(dir, 'src', 'pages'))) {
@@ -104,7 +112,7 @@ const fetched = () => {
 /** A project folder of the real site: the source, the committed pin and lock and the primed cache. It gets its own `.astro` folder, so a build here never races with a build of another test file. */
 function realProject() {
   const dir = makeTempDir('proofline-site-synced-');
-  for (const name of ['src', 'scripts', 'sync']) cpSync(join(root, name), join(dir, name), { recursive: true });
+  for (const name of ['src', 'scripts', 'sync', 'public']) cpSync(join(root, name), join(dir, name), { recursive: true });
   for (const name of ['astro.config.mjs', 'package.json']) cpSync(join(root, name), join(dir, name));
   linkModules(dir);
   symlinkSync(join(root, '.cache'), join(dir, '.cache'));
@@ -237,10 +245,12 @@ describe('synced pages', () => {
       assert.equal($('h1').length, 1, `${address}: one h1`);
       assert.equal($('h1').text(), h1, `${address}: the h1 is the document H1`);
       assert.equal($('title').text(), `${h1} | ${BRAND}`, `${address}: the title`);
-      assert.equal($('meta[property="og:title"]').attr('content'), $('title').text(), `${address}: og:title equals the title`);
+      assert.equal($('meta[property="og:title"]').attr('content'), `${h1} · proofline`, `${address}: og:title is the title and the name`);
       const description = $('meta[name="description"]').attr('content');
-      assert.ok(description.length >= 70 && description.length <= 160, `${address}: the description is ${description.length} characters`);
-      assert.ok(description.endsWith(` ${BRAND}.`), `${address}: the description ends with the brand phrase`);
+      assert.ok(Array.from(description).length >= 120 && Array.from(description).length <= 160, `${address}: the description is ${Array.from(description).length} characters`);
+      assert.ok(!description.endsWith(` ${BRAND}.`) && /[.!?]$/.test(description) && !description.includes('…'), `${address}: the description has no brand suffix, ends in a full stop and holds no ellipsis`);
+      assert.equal($('meta[property="og:description"]').attr('content'), description, `${address}: og:description equals the description`);
+      assert.equal($('meta[name="twitter:description"]').attr('content'), description, `${address}: twitter:description equals the description`);
       if (path.startsWith('skills/')) {
         const text = sourceOf(path);
         const lead = YAML.parse(text.slice(4, text.indexOf('\n---', 4))).description.replace(/\s+/g, ' ').trim();

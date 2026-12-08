@@ -20,6 +20,8 @@ export default defineConfig({
           injectRoute({ pattern: '/docs/[...path]', entrypoint: new URL('./src/routes/synced-page.astro', import.meta.url) });
           injectRoute({ pattern: '/tr/docs/guides/[slug]', entrypoint: new URL('./src/routes/guide-page.astro', import.meta.url) });
           injectRoute({ pattern: '/[...path].md', entrypoint: new URL('./src/routes/markdown-copy.ts', import.meta.url) });
+          // The preview image of every page (T-1, ADR 0014): `/og` + the page address + `index.png`, rendered at build time by src/lib/og-image.ts.
+          injectRoute({ pattern: '/og/[...path].png', entrypoint: new URL('./src/routes/og-image.ts', import.meta.url) });
         },
       },
     },

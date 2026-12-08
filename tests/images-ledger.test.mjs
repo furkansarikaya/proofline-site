@@ -66,10 +66,15 @@ it('the image ledger has one font row for every woff2 file with a file, OFL-1.1 
   assert.equal(ledger.fonts.length, files.length, 'the ledger holds no font row without a file');
 });
 
-it('the image ledger has no image row and says og-default.png is used only in og:image', () => {
+it('the ledger describes the generated preview images', () => {
   const ledger = readLedger();
   assert.deepEqual(ledger.headers.images, COLUMNS.images, 'the ## Images table has the columns of the ledger format');
   assert.deepEqual(ledger.images, [], 'no raster image is rendered on a page, so the ## Images table has no row');
   assert.match(ledger.text, /no raster image is rendered on a page/i, 'a line says that no raster image is rendered on a page');
-  assert.match(ledger.text, /`public\/og-default\.png`[^\n]*only[^\n]*`og:image`/, 'a line says public/og-default.png is used only in og:image');
+  assert.match(ledger.text, /generated at build time by `src\/lib\/og-image\.ts`[^\n]*used only in `og:image`/, 'a line says the preview images are generated at build time and used only in og:image');
+  assert.match(ledger.text, /no PNG file is committed/, 'a line says no PNG file is committed');
+  assert.doesNotMatch(ledger.text, /`public\/og-default\.png`/, 'the ledger no longer names the static placeholder');
+  // The four font files the generated images read are named in their rows (used_in), so a font row cannot be dropped while the image module still needs it.
+  const read = ledger.fonts.filter((row) => row.used_in.includes('src/lib/og-image.ts')).map((row) => row.file).sort();
+  assert.deepEqual(read, ['fonts/jetbrains-mono-latin-500.woff2', 'fonts/jetbrains-mono-latin-ext-500.woff2', 'fonts/stack-sans-headline-latin-400.woff2', 'fonts/stack-sans-headline-latin-ext-400.woff2'], 'the four font files of the preview images name src/lib/og-image.ts');
 });

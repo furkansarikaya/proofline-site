@@ -213,7 +213,7 @@ it('trust: both trust pages carry language, one h1, a clean title and no evidenc
     assert.equal($('main h1').length, 1, `${address}: the H1 is in main`);
     assert.equal(squash($('h1').text()), H1[lang], `${address}: the H1 text`);
     assert.equal($('title').text(), TITLE[lang], `${address}: the title is the page title and the suffix`);
-    assert.equal($('meta[property="og:title"]').attr('content'), TITLE[lang], `${address}: og:title is the title`);
+    assert.equal($('meta[property="og:title"]').attr('content'), `${TITLE[lang].split(' | ')[0]} · proofline`, `${address}: og:title is the page title and the name`);
     for (const text of [$('title').text(), $('meta[property="og:title"]').attr('content'), ...$('h1, h2, h3, h4, h5, h6').toArray().map((el) => $(el).text())]) {
       assert.doesNotMatch(lower(text), /evidence|kan[ıi]t/, `${address}: "${squash(text)}" does not hold the evidence word`);
     }

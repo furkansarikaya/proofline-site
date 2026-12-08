@@ -15,24 +15,30 @@ import { buildHead } from '../lib/meta.ts';
 import type { PageTitle } from '../lib/meta.ts';
 import { NOT_FOUND, canonicalUrl as canonicalFor, indexing, verificationMeta } from '../lib/indexing.ts';
 import { controlsScript } from '../lib/nav.ts';
+import { pageCard } from '../lib/og-card.ts';
+import type { Headline } from '../lib/og-card.ts';
 import { alternates, checkStale, langOf } from '../lib/translations.ts';
 import type { StaleSource } from '../lib/translations.ts';
 
 interface Props {
   path: string;
   title: PageTitle;
-  lead: string;
+  /** The meta description of the page (ADR 0014 point 6): 120 to 160 characters; the page text called `lead` stays on the pages and no longer feeds the head. */
+  description: string;
+  /** The two parts of the home headline: the home pages and the not-found page pass it, because their preview image says it. */
+  headline?: Headline;
   source?: StaleSource;
 }
 
-const { path, title, lead, source } = Astro.props;
+const { path, title, description, headline, source } = Astro.props;
 
 // Every head value comes from one place: the builders of src/lib/meta.ts and the one translation index of src/lib/translations.ts.
 const lang = langOf(path);
-const head = buildHead({ page: path, lang, title, lead });
-const links = alternates(path);
 // The indexing switch (src/lib/indexing.ts) decides the robots meta, the canonical link and the verification metas.
 const canonical = canonicalFor(path);
+const links = alternates(path);
+// The card says what the preview image shows and describes (src/lib/og-card.ts); og:url is the canonical link and exists exactly when it does; og:locale:alternate exists exactly when the hreflang links do.
+const head = buildHead({ page: path, lang, title, description, card: pageCard(path, lang, title, headline), canonical, paired: links.length > 0 });
 // Three named slots stay empty on every page of the site and print nothing (TASK-053): head (the docs pages put their one script there), top (the skip link of the
 // docs pages, before the header) and shell (the docs layout replaces the one main element with its columns; without it the page holds the main element and the default slot as before).
 // That default main carries `data-pagefind-body` (TASK-057), so the search indexes the text of a site page and never its header, footer or menu; the not-found page is the one page without it.
@@ -49,10 +55,23 @@ if (source) checkStale(path, source);
     {!indexing.indexable && <meta name="robots" content="noindex, nofollow" />}
     <title>{head.title}</title>
     <meta name="description" content={head.description} />
-    <meta property="og:title" content={head.title} />
+    <meta property="og:title" content={head.ogTitle} />
     <meta property="og:description" content={head.description} />
+    {head.ogUrl && <meta property="og:url" content={head.ogUrl} />}
+    <meta property="og:type" content={head.ogType} />
+    <meta property="og:site_name" content={head.ogSiteName} />
+    <meta property="og:locale" content={head.ogLocale} />
+    {head.ogLocaleAlternate && <meta property="og:locale:alternate" content={head.ogLocaleAlternate} />}
     <meta property="og:image" content={head.ogImage} />
+    <meta property="og:image:width" content={String(head.ogImageWidth)} />
+    <meta property="og:image:height" content={String(head.ogImageHeight)} />
+    <meta property="og:image:type" content={head.ogImageType} />
     <meta property="og:image:alt" content={head.ogImageAlt} />
+    <meta name="twitter:card" content={head.twitterCard} />
+    <meta name="twitter:title" content={head.twitterTitle} />
+    <meta name="twitter:description" content={head.twitterDescription} />
+    <meta name="twitter:image" content={head.twitterImage} />
+    <meta name="twitter:image:alt" content={head.twitterImageAlt} />
     {indexing.verification.map((v) => verificationMeta(v)).filter((tag) => tag !== null).map((tag) => <Fragment set:html={tag} />)}
     {controlsScript(path) && <script is:inline src="/assets/controls.js"></script>}
     <slot name="head" />

@@ -50,6 +50,22 @@ export function docsText(lang: Lang): DocsText {
   return TEXT[lang];
 }
 
+/**
+ * The section word of a page for its preview image (ADR 0014): the word of the docs group the address belongs to, in the language of the page, from the words the docs surface prints.
+ * Guides, concepts and skill pages have their group; the proof and limits pages are the reference; the docs homes, the catalogue and any other docs address are "Docs"; every page
+ * written for the site is "Site". The Turkish prefix is dropped first, so `/tr/docs/guides/x/` is a guide.
+ */
+export function sectionOf(page: string, lang: Lang): string {
+  const text = TEXT[lang];
+  const address = page.startsWith('/tr/') ? page.slice(3) : page;
+  if (address.startsWith('/docs/guides/')) return text.guides;
+  if (address.startsWith('/docs/concepts/')) return text.concepts;
+  if (address.startsWith('/docs/skills/') && address !== '/docs/skills/') return text.skills;
+  if (REFERENCE.includes(address)) return text.reference;
+  if (address.startsWith('/docs/')) return text.menuTree;
+  return text.siteName;
+}
+
 export interface TreeLink {
   /** The address of the page, or null for an entry whose page is not built: it is shown as plain text, with no link. */
   readonly href: string | null;

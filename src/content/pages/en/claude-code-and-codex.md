@@ -1,6 +1,7 @@
 ---
 title: "Claude Code and Codex"
 lead: "How proofline works with Claude Code, with Codex and with both, and the Codex limit."
+description: "How proofline runs on Claude Code, on Codex or on both together, which commands install it for each runtime, and the limit the README states for Codex."
 claude:
   intro: "In a Claude Code session, add the proofline marketplace, then install the plugin."
 codex:

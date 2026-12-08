@@ -84,9 +84,13 @@ function probesFile(edit) {
   return file;
 }
 
-/** Run the CLI; options: `probes` (path, null for the default), `pin`, `cache` (null for the default), `cwd`, `args` (raw), `cli` (another copy of the script). */
+/**
+ * Run the CLI; options: `probes` (path, null for the default), `pin`, `cache` (null for the default), `cwd`, `args` (raw), `cli` (another copy of the script).
+ * The fixture pages hold no share-preview head, so every run of mode `guards` gets `--no-social` (T-1): the social check has its own tests in tests/social.test.mjs.
+ */
 function guard(dir, { probes = PROBES_FIXTURE, pin = pins().pinFile, cache = pins().cacheRoot, cwd = REPO, args, cli = CLI } = {}) {
-  const argv = args ?? ['guards', dir, ...(probes === null ? [] : ['--probes', probes]), ...(pin === null ? [] : ['--pin', pin]), ...(cache === null ? [] : ['--cache', cache])];
+  const base = args ?? ['guards', dir, ...(probes === null ? [] : ['--probes', probes]), ...(pin === null ? [] : ['--pin', pin]), ...(cache === null ? [] : ['--cache', cache])];
+  const argv = base[0] === 'guards' ? ['guards', '--no-social', ...base.slice(1)] : base;
   const r = spawnSync(process.execPath, [cli, ...argv], { cwd, encoding: 'utf8', timeout: 25000 });
   const stdout = r.stdout ?? '';
   return { status: r.status, stdout, stderr: r.stderr ?? '', lines: stdout.split('\n').filter((l) => l !== '') };
@@ -516,7 +520,7 @@ describe('guard run (AC-9, AC-11)', () => {
       const u = guard(dir, { args });
       assert.equal(u.status, 2, `${args.join(' ')}: ${u.stdout}`);
       assert.equal(u.stdout, '');
-      assert.match(u.stderr, /^usage: check-dist\.mjs links <dir> \| compare <a> <b> \| determinism \| guards <dir> \[--probes <file>\] \[--pin <file>\] \[--cache <dir>\]\n$/);
+      assert.match(u.stderr, /^usage: check-dist\.mjs links <dir> \| compare <a> <b> \| determinism \| guards <dir> \[--probes <file>\] \[--pin <file>\] \[--cache <dir>\] \[--no-social\]\n$/);
     }
     // Input errors: exit 1 and a line that names the problem.
     const empty = guard(makeTempDir('proofline-site-guardempty-'));
@@ -633,7 +637,7 @@ describe('guards arguments (AC-9, AC-11)', () => {
     assert.deepEqual(relative.lines, given.lines);
   });
 
-  const USAGE = /^usage: check-dist\.mjs links <dir> \| compare <a> <b> \| determinism \| guards <dir> \[--probes <file>\] \[--pin <file>\] \[--cache <dir>\]\n$/;
+  const USAGE = /^usage: check-dist\.mjs links <dir> \| compare <a> <b> \| determinism \| guards <dir> \[--probes <file>\] \[--pin <file>\] \[--cache <dir>\] \[--no-social\]\n$/;
   /** Every argument list must exit 2, print nothing on stdout and print the usage line on stderr. */
   const expectUsage = (dir, name, list) => {
     for (const args of list) {

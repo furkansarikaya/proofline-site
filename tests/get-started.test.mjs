@@ -42,7 +42,7 @@ const MEASURED = {
   tr: ['init ve doctor birkaç saniye', 'boş bir klasör', 'zaten kurulu'],
 };
 const RANGE = 'README.md between "## Install" and "## What it supports"';
-const TEXT_KEYS = ['title', 'lead', 'claude.intro', 'codex.intro', 'first.heading', 'first.intro', 'first.skills.before', 'first.skills.after', 'measured'];
+const TEXT_KEYS = ['title', 'lead', 'description', 'claude.intro', 'codex.intro', 'first.heading', 'first.intro', 'first.skills.before', 'first.skills.after', 'measured'];
 const FIXTURE_COMMIT = '0123456789abcdef0123456789abcdef01234567';
 const FIXTURE_ROOT_FILES = { readme: 'tests/fixtures/launch/README.pin.md', proof: 'tests/fixtures/pin-facts/docs/proof.md', workflow: 'tests/fixtures/pin-facts/docs/concepts/workflow.md' };
 const CONTENT_FILE = { en: 'src/content/pages/en/get-started.md', tr: 'src/content/pages/tr/baslarken.md' };
@@ -243,14 +243,16 @@ it('get-started: both pages carry the language, one H1 and the suffixed title wi
     assert.equal($('main h1').length, 1, `${address}: the H1 is in main`);
     assert.equal(squash($('h1').text()), H1[lang], `${address}: the H1 text`);
     assert.equal($('title').text(), TITLE[lang], `${address}: the title is the page title and the suffix`);
-    assert.equal($('meta[property="og:title"]').attr('content'), TITLE[lang], `${address}: og:title is the title`);
+    assert.equal($('meta[property="og:title"]').attr('content'), `${TITLE[lang].split(' | ')[0]} · proofline`, `${address}: og:title is the page title and the name`);
     for (const text of [$('title').text(), $('meta[property="og:title"]').attr('content'), ...$('h1, h2, h3, h4, h5, h6').toArray().map((el) => $(el).text())]) {
       assert.doesNotMatch(text.toLocaleLowerCase('tr'), /evidence|kan[ıi]t/, `${address}: "${squash(text)}" does not hold the evidence word`);
     }
-    // The lead is 70 to 160 characters (the description is built from it).
-    const lead = frontmatterOf(CONTENT_FILE[lang]).lead;
-    assert.ok(Array.from(lead).length >= 70 && Array.from(lead).length <= 160, `${address}: the lead is ${Array.from(lead).length} characters`);
-    assert.ok(($('meta[name="description"]').attr('content') ?? '').length >= 70, `${address}: the description is printed`);
+    // The description is the hand-written one of the content file (T-1, ADR 0014): 120 to 160 characters, the same in the three tags.
+    const description = frontmatterOf(CONTENT_FILE[lang]).description;
+    assert.ok(Array.from(description).length >= 120 && Array.from(description).length <= 160, `${address}: the description is ${Array.from(description).length} characters`);
+    assert.equal($('meta[name="description"]').attr('content'), description, `${address}: the description is printed`);
+    assert.equal($('meta[property="og:description"]').attr('content'), description, `${address}: og:description is the description`);
+    assert.equal($('meta[name="twitter:description"]').attr('content'), description, `${address}: twitter:description is the description`);
     assert.deepEqual($('h2').toArray().map((el) => squash($(el).text())), HEADINGS[lang], `${address}: the headings in order`);
   }
   assert.equal(PAGES[0][2], GET_STARTED_PAGE.en);
@@ -789,9 +791,9 @@ it('get-started: the wrapping check reads every rule that reaches a command bloc
 
 it('get-started: each page file passes every prop of Base and GetStarted by name', () => {
   const expected = {
-    en: { base: { path: '"/get-started/"', title: "{{ kind: 'site', text: content.title }}", lead: '{content.lead}' }, start: { lang: '"en"', content: '{content}', facts: '{facts}' } },
+    en: { base: { path: '"/get-started/"', title: "{{ kind: 'site', text: content.title }}", description: '{content.description}' }, start: { lang: '"en"', content: '{content}', facts: '{facts}' } },
     tr: {
-      base: { path: '"/tr/baslarken/"', title: "{{ kind: 'site', text: content.title }}", lead: '{content.lead}', source: "{{ kind: 'site', translatedFrom: frontmatter.translatedFrom }}" },
+      base: { path: '"/tr/baslarken/"', title: "{{ kind: 'site', text: content.title }}", description: '{content.description}', source: "{{ kind: 'site', translatedFrom: frontmatter.translatedFrom }}" },
       start: { lang: '"tr"', content: '{content}', facts: '{facts}' },
     },
   };
@@ -829,8 +831,7 @@ it('get-started: the page files rendered from a fixture root print their own hea
     assert.equal($('h1').text(), H1[lang], `${address}: the heading comes from the content file of the language`);
     assert.deepEqual(alternatesOf($), alternatesOf(built), `${address}: the alternates follow the path`);
     assert.equal(alternatesOf($).find((link) => link.hreflang === lang)?.href, `${ORIGIN}${address}`, `${address}: the alternate of its own language is its own address`);
-    const lead = squash(frontmatterOf(CONTENT_FILE[lang]).lead);
-    assert.ok(($('meta[name="description"]').attr('content') ?? '').startsWith(lead.slice(0, 60)), `${address}: the description starts with the lead of the content file`);
+    assert.equal($('meta[name="description"]').attr('content'), frontmatterOf(CONTENT_FILE[lang]).description, `${address}: the description is the one of the content file`);
     assert.equal($('meta[name="description"]').attr('content'), built('meta[name="description"]').attr('content'), `${address}: the description is the one of the build`);
     assert.deepEqual(linesOf($, $('pre').last()), FIRST, `${address}: the blocks hold the README commands of the fixture facts`);
     assert.deepEqual(run.value.warnings, [], `${address}: a matching stamp prints no warning`);

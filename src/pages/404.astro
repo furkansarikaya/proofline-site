@@ -1,13 +1,14 @@
 ---
 import Base from '../layouts/Base.astro';
-import { NOT_FOUND_TEXT, notFoundLinks } from '../lib/not-found.ts';
+import { frontmatter as home } from '../content/pages/en/home.md';
+import { NOT_FOUND_DESCRIPTION, NOT_FOUND_TEXT, notFoundLinks } from '../lib/not-found.ts';
 
 // The one not-found page (TASK-024, ADR 0002): an English block and a Turkish block, each with its own lang and its links. The html element is English, so the title is the English one.
 // It uses the reading column and the classes of the get-started page; the docs links appear when the docs pair is registered (src/lib/not-found.ts).
 const links = notFoundLinks();
 ---
 
-<Base path="/404.html" title={{ kind: 'site', text: NOT_FOUND_TEXT.en.heading }} lead={NOT_FOUND_TEXT.en.sentence}>
+<Base path="/404.html" title={{ kind: 'site', text: NOT_FOUND_TEXT.en.heading }} description={NOT_FOUND_DESCRIPTION} headline={home.headline}>
   <div class="wrap gs">
     <div class="grid">
       <div class="gs-col">

@@ -32,6 +32,8 @@ export interface HomeText {
   readonly title: string;
   /** The one sentence about what the documents are; it is also the lead of the meta description. */
   readonly sentence: string;
+  /** The meta description of the page (ADR 0014 point 6): hand-written, 120 to 160 characters, checked by `checkDescription` when the head is built. */
+  readonly description: string;
   /** The words that follow the link to /llms.txt, which makes the second line of the page. */
   readonly llms: string;
   /** The heading of the English-only list of the Turkish home (it holds the word the criterion names). */
@@ -44,6 +46,7 @@ const TEXT: Readonly<Record<Lang, HomeText>> = {
   en: {
     title: 'Documentation',
     sentence: 'proofline is a deterministic engineering team for coding agents, and these documents hold its guides, concepts, proof and limits, and a page for each of its skills.',
+    description: 'The proofline documents: guides, concepts, the proof and limits pages and one page for each skill, with an llms.txt file that lists every page for agents.',
     llms: ' lists every page with its Markdown address, for agents.',
     englishHeading: '',
     englishNote: '',
@@ -51,6 +54,7 @@ const TEXT: Readonly<Record<Lang, HomeText>> = {
   tr: {
     title: 'Belgeler',
     sentence: "proofline, kodlama ajanları için deterministik bir mühendislik ekibidir; bu belgeler kılavuzlarını, kavramlarını, kanıt ve sınır sayfalarını ve her skill'in sayfasını içerir.",
+    description: "proofline belgeleri: kılavuzlar, kavramlar, kanıt ve sınır sayfaları ile her skill için bir sayfa; llms.txt her sayfayı ajanlar için listeler.",
     llms: ' her sayfayı Markdown adresiyle listeler; ajanlar içindir.',
     englishHeading: 'İngilizce sayfalar',
     englishNote: ', İngilizce sayfa',
@@ -120,16 +124,21 @@ export function catalogueLead(count: number): string {
   return `proofline ships ${count} ${count === 1 ? 'skill' : 'skills'}. A skill is one method with one rule, run by a role of the workflow.`;
 }
 
+/** The meta description of the catalogue (ADR 0014 point 6): the count is the number of rows read from the lock; for any count from 1 to 999 the text stays within 120 to 160 characters. */
+export function catalogueDescription(count: number): string {
+  return `proofline ships ${count} ${count === 1 ? 'skill' : 'skills'}: one list with a sentence for each, where a skill is one method with one rule, run by a role of the workflow.`;
+}
+
 /**
  * The entry the docs layout reads for a page that has no source file (the docs home pages and the catalogue): the tree, the outline and the provenance row take the language,
  * the address, the headings and the pin from it. An empty `path` is what tells the page foot to leave itself out (its edit link points at a source file).
  */
 export function docsPageEntry(
   site: SyncedSite,
-  page: { readonly lang: Lang; readonly address: string; readonly h1: string; readonly lead: string; readonly headings?: SyncedEntry['headings'] },
+  page: { readonly lang: Lang; readonly address: string; readonly h1: string; readonly lead: string; readonly description: string; readonly headings?: SyncedEntry['headings'] },
 ): SyncedEntry {
   return {
-    path: '', address: page.address, markdownAddress: '', lang: page.lang, h1: page.h1, lead: page.lead, head: '', body: '', provenance: '', tag: site.pin.tag, shortCommit: site.pin.commit.slice(0, DOCS_SHORT_COMMIT),
+    path: '', address: page.address, markdownAddress: '', lang: page.lang, h1: page.h1, lead: page.lead, description: page.description, head: '', body: '', provenance: '', tag: site.pin.tag, shortCommit: site.pin.commit.slice(0, DOCS_SHORT_COMMIT),
     headings: page.headings ?? [], fences: [], copy: '', skill: null, skillMeta: null, note: null,
   };
 }

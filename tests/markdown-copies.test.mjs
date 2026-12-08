@@ -17,6 +17,13 @@ import { makeTempDir } from './temp-dirs.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const archive = JSON.parse(readFileSync(join(root, 'tests', 'fixtures', 'synced', 'archive.json'), 'utf8'));
+// The fixture pages are a few words long, and the meta description of a page is derived from its text (ADR 0014: 120 to 160 characters, a page with too little text fails the build), so each
+// page of the fixture gets one more paragraph here, before the lock is built; the Turkish guides get a Turkish one after their blob ids are filled in.
+const PAD = { en: 'This fixture page has one more paragraph, so that the description of the page can be derived from whole sentences of its own text.', tr: 'Bu örnek sayfada bir paragraf daha var; sayfanın açıklaması kendi cümlelerinden çıkarılabilsin diye eklendi ve yeterince uzundur.' };
+const PAGE_FILE = /^(docs\/.*|skills\/[^/]+\/SKILL)\.md$/;
+const padded = (files) => Object.fromEntries(Object.entries(files).map(([path, text]) => [path, PAGE_FILE.test(path) ? `${text.trimEnd()}\n\n${PAD.en}\n` : text]));
+const padTr = (text) => `${text.trimEnd()}\n\n${PAD.tr}\n`;
+
 const lock = JSON.parse(readFileSync(join(root, 'sync', 'lock.json'), 'utf8'));
 const pin = JSON.parse(readFileSync(join(root, 'sync', 'pin.json'), 'utf8'));
 const fixtureText = (name) => readFileSync(join(root, 'tests', 'fixtures', 'markdown-copies', name), 'utf8');
@@ -120,10 +127,10 @@ function writeArchive(dir, files) {
 }
 
 function fixtureFiles(extra = {}) {
-  const files = { ...archive.files, ...extra };
+  const files = padded({ ...archive.files, ...extra });
   const fill = (text) => text.replace(/\{\{blob:([^}]+)\}\}/g, (_, path) => blobId(Buffer.from(files[path])));
-  files['docs/guides/tr/gunluk-kullanim.md'] = fill(archive.turkish.daily.fresh);
-  files['docs/guides/tr/prompt-katalogu.md'] = fill(archive.turkish.prompt);
+  files['docs/guides/tr/gunluk-kullanim.md'] = padTr(fill(archive.turkish.daily.fresh));
+  files['docs/guides/tr/prompt-katalogu.md'] = padTr(fill(archive.turkish.prompt));
   return files;
 }
 
@@ -161,7 +168,7 @@ function real() {
     assert.equal(fetch.status, 0, `the fetch of the pinned documents exits 0: ${(fetch.stdout ?? '') + (fetch.stderr ?? '')}`.slice(-400));
     // A project folder of its own (source, scripts, pin, lock, the primed cache): its `.astro` folder is its own, so the build never races with another test file.
     const dir = makeTempDir('proofline-site-synced-');
-    for (const name of ['src', 'scripts', 'sync']) cpSync(join(root, name), join(dir, name), { recursive: true });
+    for (const name of ['src', 'scripts', 'sync', 'public']) cpSync(join(root, name), join(dir, name), { recursive: true });
     for (const name of ['astro.config.mjs', 'package.json']) cpSync(join(root, name), join(dir, name));
     mkdirSync(join(dir, 'node_modules'), { recursive: true });
     for (const name of readdirSync(join(root, 'node_modules')).filter((entry) => !entry.startsWith('.'))) symlinkSync(join(root, 'node_modules', name), join(dir, 'node_modules', name));

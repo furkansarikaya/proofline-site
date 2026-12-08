@@ -4,7 +4,7 @@
 import DocsLayout from '../../../layouts/docs/DocsLayout.astro';
 import DocsProvenance from '../../../components/docs/DocsProvenance.astro';
 import SkillCatalogue from '../../../components/docs/SkillCatalogue.astro';
-import { catalogueLead, catalogueRows, docsPageEntry } from '../../../lib/docs-home.ts';
+import { catalogueDescription, catalogueLead, catalogueRows, docsPageEntry } from '../../../lib/docs-home.ts';
 import { docsText } from '../../../lib/docs-nav.ts';
 import { syncedSite } from '../../../lib/synced.ts';
 
@@ -12,10 +12,11 @@ const site = syncedSite();
 const title = docsText('en').catalogue;
 const rows = catalogueRows(site);
 const lead = catalogueLead(rows.length);
-const entry = docsPageEntry(site, { lang: 'en', address: '/docs/skills/', h1: title, lead });
+const description = catalogueDescription(rows.length);
+const entry = docsPageEntry(site, { lang: 'en', address: '/docs/skills/', h1: title, lead, description });
 ---
 
-<DocsLayout entry={entry} own={{ title, lead }}>
+<DocsLayout entry={entry} own={{ title, description }}>
   <article class="synced">
     <h1>{title}</h1>
     <DocsProvenance entry={entry} />

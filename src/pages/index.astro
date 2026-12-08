@@ -8,6 +8,6 @@ import { homeFacts } from '../lib/home.ts';
 const facts = homeFacts();
 ---
 
-<Base path="/" title={{ kind: 'home' }} lead={content.lead}>
+<Base path="/" title={{ kind: 'home' }} description={content.description} headline={content.headline}>
   <Home lang="en" content={content} facts={facts} />
 </Base>
