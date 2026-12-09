@@ -19,7 +19,10 @@ export const DESIGN_STATIC_CHECKS = ["design_heading_lines", "design_type_scale"
   "design_edge_text", "design_vacuum", "design_untitled_section", "design_empty_hero", "design_surfaces", "design_untranslated", "design_raw_markup",
   "design_ux_alt_text", "design_ux_form_labels", "design_ux_control_names", "design_ux_viewport_meta", "design_ux_body_font_size"];
 export const DESIGN_MOTION_CHECKS = ["design_motion_count", "design_reduced_motion", "design_no_script_visible", "design_scene"];
-export const DESIGN_CHECKS = [...DESIGN_STATIC_CHECKS, ...DESIGN_MOTION_CHECKS, "design_image_ledger"];
+// A446 (issue 464): the optional byte budget of the UI spec (craft.budget, copied into the config's design.budget), measured once per static page.
+export const DESIGN_BUDGET_CHECKS = ["design_font_bytes", "design_image_bytes_first_screen"];
+export const BUDGET_KEY = { design_font_bytes: "font_bytes", design_image_bytes_first_screen: "image_bytes_first_screen" };
+export const DESIGN_CHECKS = [...DESIGN_STATIC_CHECKS, ...DESIGN_MOTION_CHECKS, "design_image_ledger", ...DESIGN_BUDGET_CHECKS];
 export const DESIGN_STATUSES = ["pass", "fail", "not_applicable", "not_measured"];
 export const DESIGN_NOT_APPLICABLE_NOTE = "design not applicable: no HTML pages";
 export const CRITIQUE_IDS = ["glance_1s_5s", "squint", "logo_off", "edge_alignment", "space_and_frames", "type_jumps", "color_ratios",
@@ -90,24 +93,38 @@ export function pageKindOf(kinds, path) {
   for (const k of kinds) {
     if (!k || typeof k !== "object" || !PAGE_KIND_ID.test(k.kind) || !Array.isArray(k.paths)) continue;
     const g = k.paths.find((x) => pageGlobOk(x) && pageGlobMatch(x, p));
-    if (g !== undefined) hits.push({ kind: k.kind, glob: g, text_only: k.text_only === true });
+    if (g !== undefined) hits.push({ kind: k.kind, glob: g, text_only: k.text_only === true, ...(DESIGN_MODES.includes(k.visitor_mode) ? { visitor_mode: k.visitor_mode } : {}) });
   }
   return hits.length === 1 ? hits[0] : null;
 }
-// Page kinds (A380, issue 338 U7 and C3), copied from the UI spec: [{ kind, paths: [glob], text_only? }]. A kind id is lower case, a glob is relative
-// (`*` inside a segment, `**` across segments, `?` one character), and a kind is listed once. report.json carries the list as given.
+// A440 (issue 458): the visitor mode a page is judged in: its kind's own `visitor_mode` (page_kinds, copied from the UI spec), else the design
+// group's. A page of no kind, or of two, keeps the group's mode.
+export const pageModeOf = (kinds, path, mode) => pageKindOf(kinds, path)?.visitor_mode ?? mode;
+export const designPageMode = (c, path) => pageModeOf(c?.page_kinds, path, c?.design?.visitor_mode);
+// A440 review: a kind that lowers a persuade or experience group (operate, read) names some pages, never every page: a wildcard-only glob
+// (`**`, `*`, `**/*`, `**/*.html`) would drop the hero, motion and measure rows of the persuade pages too. The UI spec's validator refuses
+// the same; the report's kinds are QA's copy of the spec (A380.1), so the visual validator and the config check repeat it.
+const CATCH_ALL = /^[*?/]+(\.[A-Za-z0-9]+)?$/;
+export function lowerKindErrors(kinds, mode) {
+  if (!Array.isArray(kinds) || !["persuade", "experience"].includes(mode)) return [];
+  return kinds.flatMap((k, i) => k && typeof k === "object" && ["operate", "read"].includes(k.visitor_mode) && Array.isArray(k.paths) && k.paths.some((g) => typeof g === "string" && CATCH_ALL.test(g))
+    ? [`page_kinds[${i}]: a kind in ${k.visitor_mode} mode on a ${mode} design group covers every page with a wildcard-only glob; name the pages of the kind`] : []);
+}
+// Page kinds (A380, issue 338 U7 and C3), copied from the UI spec: [{ kind, paths: [glob], text_only?, visitor_mode? }]. A kind id is lower case, a glob is relative
+// (`*` inside a segment, `**` across segments, `?` one character), and a kind is listed once. report.json carries the list as given. visitor_mode: A440.
 export function checkPageKinds(k) {
   if (!Array.isArray(k)) return ["page_kinds must be a list of { kind, paths, text_only? }"];
   const e = [], seen = new Set();
   for (const [i, x] of k.entries()) {
     const w = `page_kinds[${i}]`;
     if (!x || typeof x !== "object" || Array.isArray(x)) { e.push(`${w} must be an object { kind, paths, text_only? }`); continue; }
-    for (const key of Object.keys(x)) if (!["kind", "paths", "text_only", "reason"].includes(key)) e.push(`${w}: unknown key ${key}`);
+    for (const key of Object.keys(x)) if (!["kind", "paths", "text_only", "visitor_mode", "reason"].includes(key)) e.push(`${w}: unknown key ${key}`);
     if (typeof x.kind !== "string" || !PAGE_KIND_ID.test(x.kind)) e.push(`${w}.kind must be a lower-case id (letters, digits, -; at most 40)`);
     else if (seen.has(x.kind)) e.push(`${w}: kind ${x.kind} is listed twice`);
     else seen.add(x.kind);
     if (!Array.isArray(x.paths) || !x.paths.length || !x.paths.every(pageGlobOk)) e.push(`${w}.paths must be a non-empty list of relative path globs (letters, digits, _ . - / * ?; no .. segment, no leading /; at most 16 wildcards)`);
     if (x.text_only !== undefined && typeof x.text_only !== "boolean") e.push(`${w}.text_only must be true or false`);
+    if (x.visitor_mode !== undefined && !DESIGN_MODES.includes(x.visitor_mode)) e.push(`${w}.visitor_mode must be one of ${DESIGN_MODES.join("|")}`);
     if (x.reason !== undefined && (typeof x.reason !== "string" || !x.reason.trim())) e.push(`${w}.reason must be a non-empty string`);
   }
   return e;
@@ -134,7 +151,8 @@ export function expectedChecks(page, mode, viewport) {
 
 // --- thresholds ----------------------------------------------------------------------------------------------
 // The documented threshold of a check (MEASURE.md): a report may be stricter, never weaker.
-export function designThreshold(check, mode, viewport) {
+export function designThreshold(check, mode, viewport, budget) {
+  if (BUDGET_KEY[check]) return `<= ${budget?.[BUDGET_KEY[check]]}`; // the user's own budget (A446)
   switch (check) {
     case "design_heading_lines": return "<= 2";
     case "design_type_scale": return mode === "persuade" || mode === "experience" ? ">= 3" : ">= 2";
@@ -161,13 +179,14 @@ export function designHolds(value, threshold) {
   return t.range ? value >= t.range[0] && value <= t.range[1] : OPS[t.op](value, t.v);
 }
 // null when `threshold` is the documented one or stricter, else the reason it is not (only the checks this module owns).
-export function designThresholdError(check, mode, viewport, threshold) {
+export function designThresholdError(check, mode, viewport, threshold, budget) {
+  if (BUDGET_KEY[check] && !Number.isInteger(budget?.[BUDGET_KEY[check]])) return `${check} needs design.budget.${BUDGET_KEY[check]} (the UI spec's craft.budget)`;
   if (check === "design_motion_count") return null; // compared with motion_min by the validator
   if (check === "design_scene") { // a normal-motion scene must have started (>= 1), a reduced-motion scene hides nothing (== 0)
     const g = parseThreshold(threshold);
     return g && ((g.op === ">=" && g.v >= 1) || (g.op === "==" && g.v === 0)) ? null : `threshold ${JSON.stringify(threshold)} is not the documented ">= 1" (started) or "== 0" (hidden) for design_scene`;
   }
-  const want = parseThreshold(designThreshold(check, mode, viewport)), got = parseThreshold(threshold);
+  const want = parseThreshold(designThreshold(check, mode, viewport, budget)), got = parseThreshold(threshold);
   if (!got) return `threshold ${JSON.stringify(threshold)} is not numeric`;
   let ok;
   if (want.range) ok = !!got.range && got.range[0] >= want.range[0] && got.range[1] <= want.range[1];
@@ -175,7 +194,48 @@ export function designThresholdError(check, mode, viewport, threshold) {
   else if (want.op === "<=") ok = (got.op === "<=" || got.op === "<" || got.op === "==") && got.v <= want.v;
   else if (want.op === ">=") ok = (got.op === ">=" || got.op === ">" || got.op === "==") && got.v >= want.v;
   else ok = got.op === "==" && got.v === want.v;
-  return ok ? null : `threshold ${threshold} is weaker than or unlike the documented ${designThreshold(check, mode, viewport)} for ${check} (references/MEASURE.md)`;
+  return ok ? null : `threshold ${threshold} is weaker than or unlike the documented ${designThreshold(check, mode, viewport, budget)} for ${check} (references/MEASURE.md)`;
+}
+
+// --- byte budget (A446) --------------------------------------------------------------------------------------
+// Expression for p.ev on a page opened at `wide` without cache and without scrolling: what the browser's Resource Timing reports.
+// BUDGET_BUFFER is set before the navigation (BUDGET_BUFFER_SCRIPT, evaluated on the new document): the default buffer holds 250 entries and drops the rest.
+export const BUDGET_BUFFER = 100000;
+export const BUDGET_BUFFER_SCRIPT = `try { performance.setResourceTimingBufferSize(${BUDGET_BUFFER}); performance.addEventListener("resourcetimingbufferfull", () => { window.__vpRtFull = true; }); } catch (e) {}`;
+export const BUDGET_PROBE = `(() => { const entries = performance.getEntriesByType("resource").map((e) => ({ name: e.name, initiatorType: e.initiatorType, encodedBodySize: e.encodedBodySize, decodedBodySize: e.decodedBodySize })); return { protocol: location.protocol, entries, buffer_full: window.__vpRtFull === true || entries.length >= ${BUDGET_BUFFER} }; })()`;
+const FONT_FILE = /\.(woff2?|ttf|otf|eot)$/i;
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp|avif|svg|bmp|ico|jxl)$/i;
+const pathOf = (u) => { try { return new URL(u).pathname; } catch { return String(u); } };
+// Classification by the file extension of the URL path; an <img> or SVG <image> request counts as an image whatever its path. A font served
+// without a font extension is not seen (a documented gap); an inline data: font is not a resource and makes the font count not_measured.
+export const budgetKind = (e) => (FONT_FILE.test(pathOf(e.name)) ? "font" : e.initiatorType === "img" || e.initiatorType === "image" || IMAGE_FILE.test(pathOf(e.name)) ? "image" : null);
+// A request the network guard blocked (outside base_url) leaves no size: by its resource type (Font, Image) or its file extension.
+const blockedKind = (b) => (b.type === "Font" ? "font" : b.type === "Image" ? "image" : budgetKind({ name: b.url, initiatorType: "" }));
+// facts = { protocol, entries: [{ name, initiatorType, encodedBodySize, decodedBodySize }], inline_fonts } | null; budget = design.budget.
+// One item per budget that is set: the encoded bytes against "<= budget", or not_measured with the reason the browser could not report them.
+export function budgetItems(facts, budget) {
+  const out = [];
+  for (const [check, key] of Object.entries(BUDGET_KEY)) {
+    if (!Number.isInteger(budget?.[key])) continue;
+    const kind = key === "font_bytes" ? "font" : "image";
+    const base = { check, viewport: "wide", selector: "document", threshold: `<= ${budget[key]}` };
+    const nm = (reason) => out.push({ ...base, status: "not_measured", reason });
+    if (!facts || !Array.isArray(facts.entries)) { nm("the tool supplied no Resource Timing facts"); continue; }
+    if (facts.protocol === "file:") { nm("a file: page: the browser reports no sizes for file: resources; serve the local build over http on localhost"); continue; }
+    if (facts.protocol !== "http:" && facts.protocol !== "https:") { nm(`a ${facts.protocol || "unknown"} page (not the served build): Resource Timing is read only on an http or https page`); continue; }
+    if (facts.buffer_full) { nm("the Resource Timing buffer filled up: later resources were not recorded, the total would undercount"); continue; }
+    const blocked = (facts.blocked || []).filter((b) => blockedKind(b) === kind);
+    if (blocked.length) { nm(`the network guard blocked ${blocked.length} ${kind} request(s) outside base_url (${blocked[0].url}): their bytes cannot be counted; self-host them`); continue; }
+    if (kind === "font" && facts.inline_fonts > 0) { nm(`${facts.inline_fonts} inline data: font(s) are not resources the browser times; self-host them as files`); continue; }
+    const list = facts.entries.filter((e) => budgetKind(e) === kind);
+    const blind = list.filter((e) => !(e.encodedBodySize > 0));
+    if (blind.length) { nm(`the browser reported no size for ${blind.length} resource(s) (a cross-origin or blocked request without Timing-Allow-Origin, or an empty file): ${blind[0].name}`); continue; }
+    const value = list.reduce((a, e) => a + e.encodedBodySize, 0);
+    const resources = [...list].sort((a, b) => b.encodedBodySize - a.encodedBodySize).slice(0, 10).map((e) => ({ url: e.name, bytes: e.encodedBodySize }));
+    const pass = value <= budget[key];
+    out.push({ ...base, value, status: pass ? "pass" : "fail", resources, ...(pass ? {} : { note: `${value - budget[key]} bytes over the budget of ${budget[key]} (${list.length} ${kind} file(s); largest ${resources[0].url} ${resources[0].bytes} bytes)` }) });
+  }
+  return out;
 }
 
 // Reasons of a `not_measured` item that only say the page has nothing of that kind to measure; they never lower the verdict.
@@ -451,13 +511,17 @@ export function assembleDesign(raw, c, sha, opts = {}) {
   const pages = designPages(c);
   const out = { status: "run", mode, viewports: DESIGN_VIEWPORTS.map((v) => ({ ...v })), pages: [], items: [], screenshots: [], scenes: [], images: [], not_measured: [],
     time_scale: [rd.time_scale, rd.motion?.time_scale].filter((x) => x !== undefined).find((x) => x !== 1) ?? 1, // 1 = the product's own waits (test-only knob otherwise)
-    image_ledger: d.image_ledger || null, scene_ids: (d.scenes || []).map((s) => s.id), motion_min: designMotionMin(d) };
+    image_ledger: d.image_ledger || null, scene_ids: (d.scenes || []).map((s) => s.id), motion_min: designMotionMin(d), ...(d.budget ? { budget: { ...d.budget } } : {}) };
   const shot = (p) => { if (!p) return undefined; if (typeof p === "object") return p.path && p.sha256 ? p : undefined; try { return { path: p, sha256: sha(p) }; } catch { return undefined; } };
   const push = (it) => out.items.push({ id: `D-${out.items.length + 1}`, ...it });
   const measured = [];
+  // A440: each page is judged in its own mode (its page kind's visitor_mode, else the group's); a page in another mode records it
+  const modeOf = (pg) => pageModeOf(c.page_kinds, pg.path, mode);
+  const modeAt = (screen) => { const pg = pages.find((x) => x.screen === screen || x.path === screen); return pg ? modeOf(pg) : mode; };
   for (const pg of pages) {
     const rp = (rd.pages || []).find((x) => x.path === pg.path);
-    const entry = { screen: pg.screen, path: pg.path, static: pg.static, ...(pg.language ? { language: String(pg.language.lang) } : {}) };
+    const pm = modeOf(pg);
+    const entry = { screen: pg.screen, path: pg.path, static: pg.static, ...(pg.language ? { language: String(pg.language.lang) } : {}), ...(pm !== mode ? { mode: pm } : {}) };
     if (!rp || rp.not_measured) { out.pages.push({ ...entry, status: "not_measured", reason: rp?.not_measured || "the tool supplied no design facts" }); continue; }
     out.pages.push({ ...entry, status: "measured" });
     measured.push(pg);
@@ -466,10 +530,10 @@ export function assembleDesign(raw, c, sha, opts = {}) {
       const ss = shot(rv?.screenshot);
       if (ss) out.screenshots.push({ screen: pg.screen, viewport: vp.name, screenshot: ss });
       if (!rv?.facts) {
-        for (const check of expectedChecks(pg, mode, vp.name)) push({ check, screen: pg.screen, viewport: vp.name, selector: "body", threshold: designThreshold(check, mode, vp.name), status: "not_measured", reason: rv?.error || "viewport not measured" });
+        for (const check of expectedChecks(pg, pm, vp.name)) push({ check, screen: pg.screen, viewport: vp.name, selector: "body", threshold: designThreshold(check, pm, vp.name), status: "not_measured", reason: rv?.error || "viewport not measured" });
         continue;
       }
-      for (const it of evaluateStatic(rv.facts, { mode, viewport: vp.name, static: pg.static, task: opts.task ?? null, language: pg.language && { ...pg.language, task: opts.task ?? null } })) push({ ...it, screen: pg.screen, ...(ss ? { screenshot: ss } : {}) });
+      for (const it of evaluateStatic(rv.facts, { mode: pm, viewport: vp.name, static: pg.static, task: opts.task ?? null, language: pg.language && { ...pg.language, task: opts.task ?? null } })) push({ ...it, screen: pg.screen, ...(ss ? { screenshot: ss } : {}) });
       if (vp.name === "wide") {   // U7: what QA cannot judge, listed from the page facts (never from an agent's claim)
         const lang = String(pg.language?.lang || rv.facts.lang || "");
         if (lang && !/^en(-|$)/i.test(lang)) {
@@ -483,6 +547,7 @@ export function assembleDesign(raw, c, sha, opts = {}) {
         if (hits.length) (out.language_notes ||= []).push({ screen: pg.screen, path: pg.path, lang: String(pg.language.lang), kind: "ascii_turkish", words: hits });
       }
     }
+    if (d.budget && pg.static) for (const it of budgetItems(rp.budget ?? null, d.budget)) push({ ...it, screen: pg.screen, ...(rp.budget_error && it.status === "not_measured" ? { reason: rp.budget_error } : {}) });   // A446
     for (const it of rp.ledger?.items || []) push(normExternal(it, pg, shot));
     for (const im of rp.ledger?.images || []) if (!out.images.some((x) => x.src === im.src && x.file === im.file)) out.images.push(im);
   }
@@ -493,7 +558,7 @@ export function assembleDesign(raw, c, sha, opts = {}) {
   const mo = rd.motion;
   if (mo && !mo.error) {
     for (const it of mo.items || []) {
-      if (it.check === "design_motion_count" && !designApplies(it.check, mode)) continue; // replaced by the fixed not_applicable item below
+      if (it.check === "design_motion_count" && !designApplies(it.check, modeAt(it.screen))) continue; // replaced by the fixed not_applicable item below
       push(normExternal(it, null, shot));
     }
     for (const s of mo.scenes || []) out.scenes.push({ ...s, stops: (s.stops || []).map((x) => ({ ...x, screenshot: shot(x.screenshot) })) });
@@ -504,7 +569,7 @@ export function assembleDesign(raw, c, sha, opts = {}) {
     for (const check of ["design_motion_count", "design_reduced_motion", "design_no_script_visible"]) {
       if (covered(pg, check)) continue;
       const base = { check, screen: pg.screen, viewport: "wide", selector: "body", threshold: check === "design_motion_count" ? "== 0" : "== 0" };
-      if (!designApplies(check, mode)) push({ ...base, status: "not_applicable", note: DESIGN_NA_NOTES[check] });
+      if (!designApplies(check, modeOf(pg))) push({ ...base, status: "not_applicable", note: DESIGN_NA_NOTES[check] });
       else push({ ...base, status: "not_measured", reason: mo?.error || "motion audit produced no item for this check" });
     }
     if (d.image_ledger && !covered(pg, "design_image_ledger")) push({ check: "design_image_ledger", screen: pg.screen, viewport: "wide", selector: "body", threshold: "== 0", status: "not_measured", reason: "the tool supplied no image ledger result" });
@@ -513,7 +578,7 @@ export function assembleDesign(raw, c, sha, opts = {}) {
     if (out.scenes.some((x) => x.id === sc.id) || out.not_measured.some((x) => x.check === "design_scene" && x.scene === sc.id)) continue;
     out.not_measured.push({ check: "design_scene", scene: sc.id, screen: pages.find((x) => x.path === sc.path)?.screen || sc.path, viewport: "wide", reason: mo?.error || "the tool supplied no scene result" });
   }
-  applyTextOnly(out, measured, rd, c, mode);
+  applyTextOnly(out, measured, rd, c, modeOf);
   return out;
 }
 
@@ -522,7 +587,7 @@ export function assembleDesign(raw, c, sha, opts = {}) {
 // visual at any design viewport, no raster image in the ledger probe) and of motion (0 animated elements in every measured phase; a mode that does not
 // count motion counts as none) has its hero and motion-layer items made not_applicable with the fixed note, and its image-ledger item too when the
 // page also has no self-hosted font. Anything else on the page, and every page not declared text-only, is exactly as before.
-function applyTextOnly(out, measured, rd, c, mode) {
+function applyTextOnly(out, measured, rd, c, modeOf) {
   for (const pg of measured.filter((x) => x.static)) {
     const pk = pageKindOf(c.page_kinds, pg.path);
     if (!pk || !pk.text_only) continue;
@@ -535,7 +600,7 @@ function applyTextOnly(out, measured, rd, c, mode) {
     const images = ledgerRan && rp.ledger && Array.isArray(rp.ledger.images) ? rp.ledger.images.length : null;
     const fonts = ledgerRan && rp.ledger && Number.isInteger(rp.ledger.fonts) ? rp.ledger.fonts : null;
     const counted = (rd.motion?.items || []).filter((x) => x?.check === "design_motion_count" && (x.screen === pg.screen || x.screen === pg.path) && typeof x.value === "number" && Number.isFinite(x.value));
-    const motion = !designApplies("design_motion_count", mode) ? 0 : counted.length && !rd.motion?.error ? counted.reduce((a, x) => a + x.value, 0) : null;
+    const motion = !designApplies("design_motion_count", modeOf(pg)) ? 0 : counted.length && !rd.motion?.error ? counted.reduce((a, x) => a + x.value, 0) : null;
     const free = media === 0 && motion === 0 && (!ledgerRan || images === 0);
     const applied = free ? TEXT_ONLY_CHECKS.filter((ch) => ch !== "design_image_ledger" || (ledgerRan && fonts === 0)) : [];
     const entry = out.pages.find((x) => x.screen === pg.screen);
@@ -814,7 +879,7 @@ export function pageContentKeys(design) {
     const parts = (by[pg.screen] || []).sort();
     const want = pg.static ? DESIGN_VIEWPORTS.length : 1;
     if (parts.length !== want) continue; // a page missing a viewport has no key: it is judged again
-    keys[pg.screen] = `${design.mode}|${inputsKey(design)}|${parts.join(",")}`;
+    keys[pg.screen] = `${pg.mode ?? design.mode}|${inputsKey(design)}|${parts.join(",")}`;
   }
   return keys;
 }

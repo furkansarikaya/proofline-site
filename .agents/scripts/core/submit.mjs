@@ -17,7 +17,7 @@ import { oneLine, readStdin } from './lifeutil.mjs';
 import { pipelineClass, riskFocusRole } from './signals.mjs';
 import { recordText } from './record.mjs';
 import { fileText, gateField, ledgerRows, textLines } from './records.mjs';
-import { NOT_MUTATED_EVIDENCE, NOT_MUTATED_TEXT, gatesDir, taskPatchFingerprint, testReviewClock, testReviewMinutesCap } from './gates.mjs';
+import { NOT_MUTATED_EVIDENCE, NOT_MUTATED_TEXT, carriedWaiversForRows, gatesDir, taskPatchFingerprint, testReviewClock, testReviewMinutesCap } from './gates.mjs';
 import { narrowClaimsDispatched, reviewMinutesUsed } from './testreviewbudget.mjs';
 import { listNames } from './ledger.mjs';
 import {
@@ -497,7 +497,18 @@ export function submitResult(ctx, id, args) {
     writeFileSync(`${tmp}/rows`, latin1Buf(rows.map((r) => `${r}\n`).join('')));
     const langFiles = [`${d}/${norm}`, `${tmp}/rows`];
     if (questionsSrc !== '') langFiles.push(`${tmp}/questions.in`);
-    const hits = languageScanFiles(ctx, langFiles, `${d}/`);
+    // A434 (issue 446 AC-1): the report is judged as the snapshot it becomes (the hashed artifact DONE scans), so a path exemption of the report (reviews/visual-proof/, A172) cannot
+    // let non-English text into a gate's artifact; the same for the UNSUPPORTED evidence that is snapshotted below
+    /** @type {Map<string, string>} */ const langAs = new Map();
+    if (!norm.startsWith('reports/snapshots/')) langAs.set(`${d}/${norm}`, `${d}/reports/snapshots/${hashFile(`${d}/${norm}`).slice(0, 12)}-${role}-${norm.replace(/\//g, '_')}`);
+    if (res === 'UNSUPPORTED' && evidence !== '') {
+      const e = normalizeArtifact(ctx, id, evidence);
+      if ('path' in e && !e.path.startsWith('reports/snapshots/') && (new RegExp(`^reports/[0-9]{3}-${role}`).test(e.path) || e.path.startsWith(riskFocusReport(focus)))) {
+        langFiles.push(`${d}/${e.path}`);
+        langAs.set(`${d}/${e.path}`, `${d}/reports/snapshots/${hashFile(`${d}/${e.path}`).slice(0, 12)}-${role}-${e.path.replace(/\//g, '_')}`);
+      }
+    }
+    const hits = languageScanFiles(ctx, langFiles, `${d}/`, langAs);
     if (hits.length > 0) submitFail(languageFailText(hits.join(' ').split(`${tmp}/rows`).join('your findings')));
     // A43: the result cites an immutable copy of the artifact
     const kind = gaterole && res !== 'DONE' && res !== 'NEEDS_INPUT' ? 'gate' : 'task';
@@ -531,7 +542,10 @@ export function submitResult(ctx, id, args) {
     raw += '| id | severity | path:line | finding | evidence |\n|---|---|---|---|---|\n';
     const prefix = findingPrefix(role, resultKind(role, res), gate);
     const offset = gate !== '' && prefix === gate ? otherFocusMaxId(ctx, d, gate, focus) : 0;   // A362: ids of another focus of this gate are never reused
-    rows.forEach((r, i) => { const c = r.split('|'); raw += `| ${prefix}-${i + 1 + offset} | ${c[0]} | ${c[1]} | ${c[2]} | ${c[3]} |\n`; });
+    // A433 (issue 447 AC-3): a blocking row the user already waived on an earlier record of the gate (the same finding key, A414) is printed `waived (waivers/NNN)`, never `blocking`
+    // again; `record` reads that severity as blocking, so the gate record and every waiver rule are unchanged (findingWaived still decides on the record)
+    const carried = kind === 'gate' ? carriedWaiversForRows(ctx, d, gate, focus, gateFingerprint(ctx), rows) : rows.map(() => '');
+    rows.forEach((r, i) => { const c = r.split('|'); raw += `| ${prefix}-${i + 1 + offset} | ${carried[i] === '' ? c[0] : `waived (waivers/${carried[i].slice(0, 3)})`} | ${c[1]} | ${c[2]} | ${c[3]} |\n`; });
     if (evlines.length > 0) raw += `\n${evlines.map((l) => `EVIDENCE: ${l}\n`).join('')}`;
     if (notRerun !== '') raw += `\nNOT_RERUN: ${notRerun}\n`;
     if (res === 'BLOCKED') raw += `\nBLOCKED_REASON: ${oneLine(reason === '' ? `see ${norm}` : reason)}\n`;
@@ -559,8 +573,10 @@ export function submitResult(ctx, id, args) {
     ctx.chunks.length = mark;
     for (const l of rec.risk) ctx.out(`${l}\n`);
     const final = rec.res;
-    submitStatus(ctx, [agent, 'ok', id, role, final, gate, rec.raw, '']);
-    ctx.out(`submitted: ${id} ${role} ${final}${gate !== '' ? ` gate=${gate}` : ''} (${rec.raw === '' ? 'no raw' : rec.raw})\n`);
+    // A434 (issue 446 AC-5): a task result of a gate role (qa DONE) records no gate verdict, so it carries no gate label
+    const glabel = kind === 'gate' ? gate : '';
+    submitStatus(ctx, [agent, 'ok', id, role, final, glabel, rec.raw, '']);
+    ctx.out(`submitted: ${id} ${role} ${final}${glabel !== '' ? ` gate=${glabel}` : ''} (${rec.raw === '' ? 'no raw' : rec.raw})\n`);
     return 0;
   }
 

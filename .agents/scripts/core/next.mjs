@@ -14,10 +14,10 @@ import { approvalWaitO } from './approve.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import {
   findingWaived, fixRoundsSpent, fixRoundsUsed, gateBlockingRows, gateDeps, gateFocus, gateFocusStatus, gateLatestFile, gateNames, gateOwner, gateSatisfied, gateStatus, gatesDirOf, maxSecretsFixRounds, reReviewRows, reopenedFindings, secretsFixRoundsUsed,
-  requiredGates, reviewBudgetAboveDefaults, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract, validGateFile,
+  perfMeasurementCarried, requiredGates, reviewBudgetAboveDefaults, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract, validGateFile,
 } from './gates.mjs';
 import { inRanges, readSetDelta, recordCellLines, visualRerunScope } from './rerunscope.mjs';
-import { followupNext } from './edgecases.mjs';
+import { followupNext, survivorsNext } from './edgecases.mjs';
 import { budgetNote, inflightDispatch, inflightParts, removeMarkers, staleMarkers } from './dispatch.mjs';
 import { boundNames, listNames } from './ledger.mjs';
 import { isFile } from './paths.mjs';
@@ -472,12 +472,20 @@ function implementing(ctx, id, d, o, r, emit) {
     }
     o(`agent.sh handoff ${id} IMPLEMENTED`); r("the implementer's DONE result is recorded: record IMPLEMENTED now, do not wait and do not dispatch it again"); return;
   }
+  // A434: after an artifact-only amend nothing is implemented: IMPLEMENTED on the unchanged tree, then the gates it names run again
+  const f = latestFindingFile(ctx, d);
+  if (f !== '' && gateField(ctx, f, 'result') === 'reopen' && gateField(ctx, f, 'artifact_only') === 'yes' && gateField(ctx, f, 'patch_sha256') === taskPatchFingerprint(ctx, d)) {
+    o(`agent.sh handoff ${id} IMPLEMENTED`);
+    r(`artifact-only amend ${f.slice(f.lastIndexOf('/') + 1, f.lastIndexOf('/') + 4)}: no code change and no implementer; after IMPLEMENTED, SECRETS and ${gateField(ctx, f, 'redo').split(',').join(' ')} run again, the other gates keep their records`);
+    return;
+  }
   o(`dispatch.sh ${id} implementer`); o(`agent.sh handoff ${id} IMPLEMENTED`); emit(fixPathsLines(ctx, id, d)); r('implementation in progress');
 }
 
 /** @param {Context} ctx @param {string} id @param {string} d @param {(t: string) => void} emit @param {(m: string) => void} o @param {(m: string) => void} r */
 function implemented(ctx, id, d, emit, o, r) {
   const fp = gateFingerprint(ctx);
+  for (const l of perfMeasurementCarried(ctx, d, id, 'reuse', fp)) emit(`note=${l}\n`); // A437 (issue 449)
   let fail = ''; let todo = '';
   const again = reReviewedGates(ctx, d);
   for (const g of requiredGates(ctx, d)) {
@@ -520,6 +528,7 @@ function failing(ctx, id, d, fail, emit, o, r) {
   const failed = fail.trim().split(' ');
   const used = fixRoundsUsed(ctx, d);
   const spent = fixRoundsSpent(ctx, d);
+  /** @type {string[]} */ let sv = [];
   // A78: script findings are not fixed by the implementer: a missing flag is a plan amendment, UNSUPPORTED the user's call
   let scr = 0; let oth = 0; let pl = 0; let ac = 0; let cov = 0; let vp = 0;
   for (const g of failed) {
@@ -557,6 +566,9 @@ function failing(ctx, id, d, fail, emit, o, r) {
     if (cov !== 0) o('a row that says an AC maps to no scope path, or that command proof requires tdd_exemption, is fixed in PLAN.md front matter: add the AC to `criteria:` of the scope entries that implement it, and plan a command that proves it (not only a ## Verification commands line)');
     o(`the new plan hash voids the worker evidence and every gate: dispatch.sh ${id} implementer re-records RED and GREEN against it (a real failing test and a real change; a path with a tdd_exemption needs none), then agent.sh handoff ${id} IMPLEMENTED, then every gate again, VERIFY included`);
     o(`a commands-only amendment on a non-exempt path has no honest RED: complete Verification commands before freeze; if the verifier only failed to cite a planned or configured command, re-dispatch it instead (dispatch.sh ${id} verifier)`);
+  } else if ((sv = survivorsNext(ctx, id, d)).length > 0) {
+    // A433 (issue 447 AC-4): the second round whose only open findings are surviving mutants on code the fix round did not change goes to the user as ONE question, never a silent round
+    for (const l of sv) o(l);
   } else if (spent.kind === '') {
     const secretsOnly = failed.every((g) => g === 'SECRETS');
     o(`agent.sh handoff ${id} IMPLEMENTING (${secretsOnly ? `SECRETS fix round ${secretsFixRoundsUsed(ctx, d)} of ${maxSecretsFixRounds(ctx)}, not counted against max_fix_rounds` : `fix round ${used}`}; findings of:${fail})`); o(`dispatch.sh ${id} implementer (with the findings)`); emit(fixPathsLines(ctx, id, d));

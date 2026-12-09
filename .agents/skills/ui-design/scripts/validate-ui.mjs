@@ -7,10 +7,11 @@
 // creative_direction, ux_patterns, self_critique and criteria mandatory (A81).
 // --list-visual-proof: after a valid ui.json, prints {"schema":"ui-design.visual-proof/1","required":[AC ids]}.
 // Exit: 0 valid, 1 invalid, 2 usage/read error. No dependencies.
-import { readFileSync, existsSync } from "node:fs";
-import { resolve, isAbsolute } from "node:path";
+import { readFileSync, existsSync, statSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { resolve, isAbsolute, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { deal, dealIds, loadLibrary, checkRedrawReason } from "./deal.mjs";
+import { deal, dealIds, loadLibrary, checkRedrawReason, HERO_RULE, applyOverrides, OVERRIDE_USER, roleKeys } from "./deal.mjs";
 
 // 0.0.27 (A170): the pattern registry. visual-proof carries the detectors; a test checks both id sets agree.
 export const REGISTRY_DATE = "2026-10-23";
@@ -31,6 +32,7 @@ const OPTIONAL_KEYS = ["creative_direction", "ux_patterns", "self_critique", "cr
 const CRAFT_KEYS = ["visitor_mode", "argument", "craft"];
 // A380 (issue 338 U7, C3): optional `page_kinds` [{ kind, paths: [glob], text_only?, reason }]: the pages of one kind (a legal page, an article) by path
 // glob; visual-proof copies it into its config. `text_only: true` says no visual or motion is expected there; QA still measures that it has none.
+// A440 (issue 458): `visitor_mode` gives the pages of a kind their own mode (a menu of a persuade site is operate); QA judges them in it.
 const PAGE_KIND_ID = /^[a-z][a-z0-9-]{0,39}$/;
 const PAGE_GLOB = /^[A-Za-z0-9_.*?-][A-Za-z0-9_.*?/-]*$/;
 // Optional `target` (default web): native mobile targets make keyboard optional per screen (hover/focus are web rules).
@@ -53,6 +55,12 @@ const MEETING = /\b(meetings?|reviews?|planning|sync|stand-?up|workshop|retro\w*
 // NEEDS_INPUT question number ("Q2 of the NEEDS_INPUT round", "Q-2 answered by the user").
 const ROUND_WORDING = /\b(needs_input|round|answer(?:s|ed)?)(?![A-Za-z])/i;
 const ANSWER_REF = { test: (t) => STRONG_REF.test(t) || (Q_REF.test(t) && ROUND_WORDING.test(t) && !MEETING.test(t)) };
+// A445 review: an override answers a question asked after the deal: a run answer file or Q<n> of the NEEDS_INPUT round (an INTENT.md
+// decision predates the deal). The question references of an approval, to tell two approvals apart (not proof the answer exists).
+const QUESTION_FILE = /\bquestions\/(\d{3})\.answer\.md\b/g;
+const QUESTION_REF = { test: (t) => /\bquestions\/\d{3}\.answer\.md\b/.test(t) || (Q_REF.test(t) && ROUND_WORDING.test(t) && !MEETING.test(t)) };
+// questions/004.answer.md and Q4 count as the same question (the safe side: a shared number is refused)
+const questionRefs = (t) => new Set([...String(t).matchAll(QUESTION_FILE), ...String(t).matchAll(/\bQ-?(\d+)\b/gi)].map((m) => Number(m[1])));
 // The task's quote must ask for a visual change, not just mention the page. Heuristic.
 const REDESIGN_INTENT = /\b(re-?design\w*|re-?styl\w*|re-?them\w*|new (look|visual\w*|style|theme|design)|visual (overhaul|refresh|redesign)|(rework|refresh|revamp|overhaul|change) (the |its )?(look|visuals?|visual (style|design)|style|theme|design))\b/i;
 const norm = (t) => String(t).replace(/\s+/g, " ").trim().toLowerCase();
@@ -174,33 +182,41 @@ export function validate(doc, { root = null, cls = null, task = null } = {}) {
   const modes = visitorModes(doc, screens, err);
   const dealMode = modes.has("persuade") || modes.has("experience");
   if ("creative_direction" in doc) {
-    creativeDirection(doc.creative_direction, designExists, task, err, { dealMode, modes });
+    creativeDirection(doc.creative_direction, designExists, task, err, { dealMode, modes, doc });
     visitorModeRequired(doc, err);
   }
   craftChecks(doc, screens, modes, root, err);
   if ("ux_patterns" in doc) uxPatterns(doc.ux_patterns, err);
   if ("self_critique" in doc) selfCritique(doc.self_critique, err);
   if ("criteria" in doc) criteriaList(doc.criteria, sid, task, err);
-  if ("page_kinds" in doc) pageKinds(doc.page_kinds, err);
+  if ("page_kinds" in doc) pageKinds(doc.page_kinds, err, modes);
   approvalClaims(doc, err);
   return errors;
 }
 
 const reqStr = (o, keys, p, err) => { for (const k of keys) if (!isStr(o[k])) err(`${p}.${k}`, "expected non-empty string"); };
 // A380: page kinds, the shape visual-proof's measure.mjs accepts (a kind id once, relative globs without a .. segment, a reason).
-function pageKinds(k, err) {
-  if (!Array.isArray(k) || !k.length) return err("$.page_kinds", "expected a non-empty array of {kind, paths, text_only?, reason}");
+// A440 review: a glob of wildcards only (with at most an extension) matches every page: `**`, `*`, `**/*`, `**/*.html`, `*.html`.
+const CATCH_ALL = /^[*?/]+(\.[A-Za-z0-9]+)?$/;
+const LEAD_MODES = ["persuade", "experience"];
+function pageKinds(k, err, modes = new Set()) {
+  if (!Array.isArray(k) || !k.length) return err("$.page_kinds", "expected a non-empty array of {kind, paths, text_only?, visitor_mode?, reason}");
   const seen = new Set();
   k.forEach((x, i) => {
     const p = `$.page_kinds[${i}]`;
     if (!isObj(x)) return err(p, "expected object");
-    onlyKeys(x, ["kind", "paths", "text_only", "reason"], p, err);
+    onlyKeys(x, ["kind", "paths", "text_only", "visitor_mode", "reason"], p, err);
     if (!PAGE_KIND_ID.test(x.kind ?? "")) err(`${p}.kind`, "a lower-case id (letters, digits, -; at most 40)");
     else if (seen.has(x.kind)) err(`${p}.kind`, `${x.kind} is listed twice`);
     else seen.add(x.kind);
     const ok = (g) => typeof g === "string" && g.length <= 200 && PAGE_GLOB.test(g) && !g.split("/").some((s) => s === "" || s === "." || s === "..") && (g.match(/\*+|\?/g) ?? []).length <= 16;
     if (!Array.isArray(x.paths) || !x.paths.length || !x.paths.every(ok)) err(`${p}.paths`, "a non-empty list of relative path globs (letters, digits, _ . - / * ?; no .. segment, no leading /; at most 16 wildcards)");
     if (x.text_only !== undefined && typeof x.text_only !== "boolean") err(`${p}.text_only`, "true or false");
+    if (x.visitor_mode !== undefined && !VISITOR_MODES.includes(x.visitor_mode)) err(`${p}.visitor_mode`, `one of ${VISITOR_MODES.join("|")}: the mode of the pages of this kind`);
+    // A440 review: a kind's mode is one the spec declares (visitor_mode or a screen's own), and a kind that lowers a persuade or experience spec
+    // names some pages, never every page (it would drop the hero, motion and measure rows of the persuade pages too)
+    else if (x.visitor_mode !== undefined && !modes.has(x.visitor_mode)) err(`${p}.visitor_mode`, `${x.visitor_mode} is not a visitor mode of this spec (${[...modes].join(", ") || "none"}): declare the surface's mode on its screens first`);
+    else if (x.visitor_mode !== undefined && !LEAD_MODES.includes(x.visitor_mode) && LEAD_MODES.some((m) => modes.has(m)) && Array.isArray(x.paths) && x.paths.some((g) => typeof g === "string" && CATCH_ALL.test(g))) err(`${p}.paths`, `a kind in ${x.visitor_mode} mode on a ${LEAD_MODES.filter((m) => modes.has(m)).join("/")} spec covers every page with a wildcard-only glob: name the pages of the kind (menu/**, catalogue/*.html)`);
     if (!isStr(x.reason)) err(`${p}.reason`, "say what the pages of this kind are");
   });
 }
@@ -208,7 +224,7 @@ function pageKinds(k, err) {
 const onlyKeys = (o, keys, p, err) => { for (const k of Object.keys(o)) if (!keys.includes(k)) err(p, `unexpected "${k}"`); };
 
 const CD_KEYS = ["basis", "visual_character", "typography", "layout", "hierarchy", "rationale", "avoided", "alternatives", "chosen", "redesign", "topic_inventory", "idea", "deal", "patterns_used"];
-function creativeDirection(cd, designExists, task, err, { dealMode = false, modes = null } = {}) {
+function creativeDirection(cd, designExists, task, err, { dealMode = false, modes = null, doc = {} } = {}) {
   const p = "$.creative_direction";
   if (!isObj(cd)) return err(p, "expected object");
   onlyKeys(cd, CD_KEYS, p, err);
@@ -219,8 +235,8 @@ function creativeDirection(cd, designExists, task, err, { dealMode = false, mode
   if (cd.basis === "new" && designExists) err(`${p}.basis`, "DESIGN.md exists: conform to it, or redesign only when the task asks for it and the user approved");
   if (cd.basis === "new" && !(Array.isArray(cd.avoided) && cd.avoided.length > 0)) err(`${p}.avoided`, "a new direction lists the generic defaults it rejected and why");
   if (cd.basis === "conform") { if ("alternatives" in cd || "chosen" in cd) err(`${p}.alternatives`, "conform applies the existing system: no direction alternatives"); }
-  else if (dealMode) dealtDirection(cd, p, err, modes);
-  else { directionAlternatives(cd, p, err); if ("deal" in cd) dealRecord(cd.deal, `${p}.deal`, err, modes); }
+  else if (dealMode) { const ids = dealtDirection(cd, p, err, modes); if (ids) dealOverrides(cd, ids, `${p}.deal`, err, doc); }
+  else { directionAlternatives(cd, p, err); if ("deal" in cd) { const ids = dealRecord(cd.deal, `${p}.deal`, err, modes); if (ids) dealOverrides(cd, ids, `${p}.deal`, err, doc); } }
   if (cd.basis !== "redesign") { if ("redesign" in cd) err(`${p}.redesign`, "only with basis redesign"); return; }
   const r = cd.redesign, q = `${p}.redesign`;
   if (!isObj(r)) return err(q, "a redesign needs {task_quote} (the task's request), plus user_approval (the user's approval) when DESIGN.md exists or inventory when it does not");
@@ -294,7 +310,7 @@ function dealtDirection(cd, p, err, modes) {
   const replayed = dealRecord(cd.deal, `${p}.deal`, err, modes);
   const a = cd.alternatives;
   const want = replayed ? replayed.dealt.length + 1 : null;
-  if (!Array.isArray(a) || (want !== null && a.length !== want) || a.length < 2 || a.length > 4) return err(`${p}.alternatives`, want ? `the ${want - 1} dealt directions plus the standard option (${want} entries)` : "the dealt directions plus the standard option");
+  if (!Array.isArray(a) || (want !== null && a.length !== want) || a.length < 2 || a.length > 4) { err(`${p}.alternatives`, want ? `the ${want - 1} dealt directions plus the standard option (${want} entries)` : "the dealt directions plus the standard option"); return replayed; }
   a.forEach((x, i) => {
     const q = `${p}.alternatives[${i}]`;
     if (!isObj(x)) return err(q, "expected object");
@@ -315,12 +331,14 @@ function dealtDirection(cd, p, err, modes) {
     for (const x of a) if (isObj(x) && x.standard !== true && !dealtNames.includes(x.name)) err(`${p}.alternatives`, `"${x.name}" was not dealt`);
   }
   if (!isStr(cd.chosen) || !aNames.includes(cd.chosen)) err(`${p}.chosen`, "must be the name of one alternative (the user's choice)");
+  return replayed;
 }
 
 // Replays deal(inputs, seed, redraws) and compares the recorded ids; returns the ids when they match.
 function dealRecord(d, p, err, modes) {
   if (!isObj(d)) { err(p, "expected {inputs, seed, dealt, standard, redraws?}: run scripts/deal.mjs --brief <brief.json> and record its inputs, seed, ids and redraws"); return null; }
-  onlyKeys(d, ["inputs", "seed", "dealt", "standard", "redraws"], p, err);
+  onlyKeys(d, ["inputs", "seed", "dealt", "standard", "redraws", "hero_rule", "overrides"], p, err);
+  if ("hero_rule" in d && d.hero_rule !== HERO_RULE) { err(`${p}.hero_rule`, `"${HERO_RULE}" as printed by deal.mjs (a read page without an intro has no hero), or absent in a record made before it`); return null; }
   if (!isObj(d.inputs)) { err(`${p}.inputs`, "the brief deal.mjs was given (mode, sector, imagery, sections, ...)"); return null; }
   if (!Number.isInteger(d.seed) || d.seed < 0 || d.seed > 4294967295) { err(`${p}.seed`, "integer 0..4294967295 as printed by deal.mjs"); return null; }
   if (!Array.isArray(d.dealt) || d.dealt.length < 1 || d.dealt.length > 3 || !d.dealt.every(isObj)) { err(`${p}.dealt`, "the dealt ids (up to three objects, the `ids` field of each deal.mjs entry)"); return null; }
@@ -333,12 +351,103 @@ function dealRecord(d, p, err, modes) {
   if (modes && isStr(d.inputs.mode) && !modes.has(d.inputs.mode)) err(`${p}.inputs.mode`, `the deal was run for mode ${d.inputs.mode}, which is not a visitor mode of this spec`);
   let lib;
   try { lib = library(); } catch (e) { err(p, `cannot replay the deal: bundled library not readable (${e.message})`); return null; }
+  // A440: a record with hero_rule replays the current rule; one without it (made before A440) replays the rule it was dealt by, where a read
+  // deal always had a hero, and the current rule as well. Both are the script's own deal: nothing is chosen by hand.
+  const replay = (opt) => deal(d.inputs, d.seed, redraws.map((r) => ({ slot: r.slot, reason: r.reason })), lib, opt);
+  const same = (x) => JSON.stringify(x) === JSON.stringify({ dealt: d.dealt, standard: d.standard });
+  // a record without hero_rule that the pre-A440 rules reproduce (a read hero, a hero redraw, the qr-menu alias) is valid as dealt
+  if (!("hero_rule" in d)) { try { const old = replay({ legacy: true }); if (old.status === "ok" && same(dealIds(old))) return dealIds(old); } catch { /* the current rule is reported below */ } }
   let again;
-  try { again = deal(d.inputs, d.seed, redraws.map((r) => ({ slot: r.slot, reason: r.reason })), lib); } catch (e) { err(p, `deal replay failed: ${e.message}`); return null; }
+  try { again = replay({}); } catch (e) { err(p, `deal replay failed: ${e.message}`); return null; }
+  if (again.status === "needs-input" && Array.isArray(again.questions)) { err(p, `${again.reason}; ${again.question} (deal.mjs prints the questions)`); return null; } // A446: right-to-left scripts
+  if (again.status === "needs-input") { err(p, `${again.reason}; ask the surface purpose (deal.mjs prints the question), then deal for that mode and the business's sector`); return null; }
   if (again.status !== "ok") { err(p, `no direction can satisfy this brief (${again.reason}); change the brief honestly, do not relax the deal`); return null; }
   const exp = dealIds(again);
-  if (JSON.stringify(exp) !== JSON.stringify({ dealt: d.dealt, standard: d.standard })) { err(p, `does not match the deal of seed ${d.seed} for these inputs and redraws (expected dealt ${exp.dealt.map((x) => x.direction || x.style).join(", ")}): run scripts/deal.mjs, never choose by hand`); return null; }
+  if (!same(exp)) { err(p, `does not match the deal of seed ${d.seed} for these inputs and redraws (expected dealt ${exp.dealt.map((x) => x.direction || x.style).join(", ")}): run scripts/deal.mjs, never choose by hand`); return null; }
   return exp;
+}
+
+// A445 (issue 463): user-directed overrides of the chosen alternative, applied after the replay. Each needs the user's recorded answer
+// (ANSWER_REF, never the designer's words), a part the deal has, a library id of that part the brief can carry or "user", and a reason.
+// A part set to "user" is declared in the spec's existing fields, which keep their own checks. Returns the effective ids of the chosen
+// alternative, null when there are no overrides, false when they are refused.
+const USER_PART = {
+  hero: [(doc) => Array.isArray(doc.screens) && doc.screens.some((s) => isObj(s) && isObj(s.first_screen)), "a hero the user directs is declared in a screen's first_screen {headline, subline, primary_actions}"],
+  type: [(doc) => Array.isArray(doc.craft?.fonts) && doc.craft.fonts.length > 0, "a type system the user directs is declared in craft.fonts (self-hosted, with license_ref)"],
+  palette: [(doc) => isStr(doc.creative_direction?.visual_character), "a palette the user directs is declared in creative_direction.visual_character"],
+  motion: [(doc) => isObj(doc.craft?.motion), "a motion the user directs is declared in craft.motion"],
+  shell: [(doc) => isStr(doc.creative_direction?.layout), "a shell the user directs is declared in creative_direction.layout"],
+  pattern: [(doc) => isStr(doc.creative_direction?.layout), "a screen pattern the user directs is declared in creative_direction.layout"],
+};
+function chosenIds(cd, ids) {
+  const idOf = (x) => (isObj(x) ? x.direction || x.style : undefined);
+  if (!isStr(cd.chosen)) return null;
+  return ids.dealt.find((x) => idOf(x) === cd.chosen) || (ids.standard && cd.chosen === `standard-${idOf(ids.standard)}` ? ids.standard : null);
+}
+function dealOverrides(cd, ids, p, err, doc = {}) {
+  const list = cd.deal.overrides;
+  if (list === undefined) return null;
+  const q = `${p}.overrides`;
+  if (!Array.isArray(list) || list.length === 0) { err(q, "expected a non-empty array of {part, value, reason, user_approval}"); return false; }
+  let ok = true;
+  const bad = (path, m) => { ok = false; err(path, m); };
+  const redesignApproval = isObj(cd.redesign) ? cd.redesign.user_approval : null;
+  list.forEach((o, i) => {
+    const r = `${q}[${i}]`;
+    if (!isObj(o)) return;
+    for (const k of Object.keys(o)) if (!["part", "value", "reason", "user_approval"].includes(k)) bad(r, `unexpected "${k}"`);
+    if (!isStr(o.user_approval)) bad(`${r}.user_approval`, "an override needs the user's approval (the answered question); ask with NEEDS_INPUT, the designer never directs it");
+    else if (NOT_USER.test(o.user_approval)) bad(`${r}.user_approval`, "the approval must come from the user, not from the designer or an assumption");
+    else if (!QUESTION_REF.test(o.user_approval)) bad(`${r}.user_approval`, "reference the user's answer to the override question: questions/<NNN>.answer.md or Q<n> of the NEEDS_INPUT round (not a meeting or review; an INTENT.md decision predates the deal)");
+    else if (isStr(redesignApproval) && [...questionRefs(o.user_approval)].some((x) => questionRefs(redesignApproval).has(x))) bad(`${r}.user_approval`, "the redesign approval answers another question: an override needs the user's answer to its own question");
+  });
+  const base = chosenIds(cd, ids);
+  if (!base) { bad(q, `an override changes a part of the chosen dealt alternative: chosen "${cd.chosen}" is not one`); return false; }
+  const a = applyOverrides(cd.deal.inputs, base, list, library());
+  for (const e of a.errors) bad(e.field ? `${q}[${e.index}].${e.field}` : `${q}[${e.index}]`, e.message);
+  list.forEach((o, i) => {
+    if (!isObj(o) || o.value !== OVERRIDE_USER || !isStr(o.part)) return;
+    const kind = o.part.split(":")[0];
+    if (kind === "section") {
+      const key = o.part.slice(8), roles = cd.deal.inputs.sections || [], role = roles[roleKeys(roles).indexOf(key)];
+      if (role !== undefined && !(Array.isArray(doc.argument) && doc.argument.some((x) => isObj(x) && (x.section === role || x.section === key)))) bad(`${q}[${i}].value`, `a section the user directs is declared in an argument row {screen, section: "${role}", claim, proof}`);
+    } else if (Object.hasOwn(USER_PART, kind) && !USER_PART[kind][0](doc)) bad(`${q}[${i}].value`, USER_PART[kind][1]);
+  });
+  return ok ? a.ids : false;
+}
+
+// A441 (issue 459): the motion of the alternative the user chose, read from the replayed deal (never from the spec's own words).
+// { motion } when the deal replays and `chosen` names a dealt direction or the standard option; else { motion: null, reason }.
+export const STILLNESS = "stillness";
+export const STILL_VISUAL = "none: stillness";
+export function replayedMotion(doc) {
+  const cd = isObj(doc) ? doc.creative_direction : null;
+  if (!isObj(cd) || !("deal" in cd) || !isStr(cd.chosen)) return { motion: null, reason: "the UI spec records no dealt direction and choice" };
+  const errs = [];
+  const ids = dealRecord(cd.deal, "$.creative_direction.deal", (p, m) => errs.push(`${p}: ${m}`), null);
+  if (!ids) return { motion: null, reason: errs[0] || "the deal does not replay" };
+  let pick = chosenIds(cd, ids);
+  if (!pick) return { motion: null, reason: `the chosen "${cd.chosen}" is not a dealt alternative` };
+  // A445: the effective motion after the user's overrides (an override never sets stillness, so 0/0 still comes from the deal alone)
+  const over = dealOverrides(cd, ids, "$.creative_direction.deal", (p, m) => errs.push(`${p}: ${m}`), doc);
+  if (over === false) return { motion: null, reason: errs[0] || "the deal overrides are refused" };
+  if (over) pick = over;
+  return isStr(pick.motion) ? { motion: pick.motion } : { motion: null, reason: `the chosen "${cd.chosen}" carries no motion` };
+}
+
+// A441 review: what visual-proof relies on for motion_min 0/0. The whole spec is valid (validate, without a root: file existence is not
+// checked), its deal was run for a persuade or experience surface, the replayed chosen motion is stillness, and craft.motion is the
+// stillness form (a pre-A441 motion layer kept for a stillness choice is measured with 3/3). { still, motion, mode, reason }.
+export function deliberateStillness(doc) {
+  const e = validate(doc);
+  if (e.length) return { still: false, motion: null, reason: `the UI spec is not valid (${e.length} error(s); first: ${e[0]})` };
+  const mode = doc.creative_direction?.deal?.inputs?.mode;
+  if (mode !== "persuade" && mode !== "experience") return { still: false, motion: null, reason: "the UI spec's deal was not run for a persuade or experience surface" };
+  const r = replayedMotion(doc);
+  if (r.motion !== STILLNESS) return { still: false, motion: r.motion, mode, reason: r.motion ? `the replayed chosen motion is ${r.motion}` : r.reason };
+  const m = doc.craft?.motion;
+  if (!isObj(m) || m.moving_visual !== STILL_VISUAL || "stagger_ms" in m) return { still: false, motion: STILLNESS, mode, reason: "the UI spec keeps a motion layer for its stillness choice (the pre-A441 form), which is measured with 3/3" };
+  return { still: true, motion: STILLNESS, mode };
 }
 
 const MODE_OF = new WeakMap();
@@ -384,7 +493,7 @@ function craftChecks(doc, screens, modes, root, err) {
     if ("first_screen" in s || lead) firstScreen(s.first_screen, `${p}.first_screen`, lead, err);
   });
   // V4: persuade needs the craft block.
-  if ("craft" in doc || modes.has("persuade")) craft(doc.craft, modes.has("persuade"), root, err);
+  if ("craft" in doc || modes.has("persuade")) craft(doc.craft, modes.has("persuade"), root, err, () => replayedMotion(doc), compOverrideApprovals(doc));
   // Library images never stand in for the project's own: a brief that claims project photos needs project images listed.
   const claimed = doc.creative_direction?.deal?.inputs?.imagery;
   const listed = doc.craft?.visual_plan?.images;
@@ -446,11 +555,14 @@ function firstScreen(f, p, required, err) {
 }
 
 // V4: live thing, visual plan, motion thesis, self-hosted font with a licence.
-function craft(c, required, root, err) {
+// A441: motion() is the replayed chosen motion; a deliberate stillness has no stagger and no moving visual.
+function craft(c, required, root, err, motion = () => ({ motion: null }), overrideApprovals = []) {
   const p = "$.craft";
   if (c === undefined) { if (required) err(p, "a persuade spec needs craft: live_thing, visual_plan, motion and fonts"); return; }
   if (!isObj(c)) return err(p, "expected object");
-  onlyKeys(c, ["live_thing", "visual_plan", "motion", "fonts"], p, err);
+  onlyKeys(c, ["live_thing", "visual_plan", "motion", "fonts", "budget", "comp"], p, err);
+  if ("budget" in c) budget(c.budget, `${p}.budget`, err);
+  if ("comp" in c) comp(c.comp, `${p}.comp`, root, err, overrideApprovals);
   const need = (k) => { if (!(k in c)) { if (required) err(`${p}.${k}`, "required for a persuade surface"); return false; } return true; };
   if (need("live_thing")) {
     const l = c.live_thing, q = `${p}.live_thing`;
@@ -483,7 +595,17 @@ function craft(c, required, root, err) {
     else {
       onlyKeys(m, ["thesis", "signature", "stagger_ms", "feedback_all_controls", "moving_visual", "reduced_motion"], q, err);
       reqStr(m, ["thesis", "signature", "moving_visual", "reduced_motion"], q, err);
-      if (!Number.isFinite(m.stagger_ms) || m.stagger_ms < 60 || m.stagger_ms > 90) err(`${q}.stagger_ms`, "in-section stagger of 60-90 ms");
+      // A441 review: for a replayed stillness two forms are valid, the stillness form ("none: stillness", no stagger) and, so that specs
+      // recorded before A441 stay valid, the full motion layer (stagger 60-90 ms and a moving visual); visual-proof grants 0/0 only to the
+      // first (deliberateStillness). A half form is refused. Every other motion keeps the layer; claiming stillness without the replay is refused.
+      const r = motion();
+      const still = r.motion === STILLNESS;
+      if (still && m.moving_visual === STILL_VISUAL) {
+        if ("stagger_ms" in m) err(`${q}.stagger_ms`, "the replayed deal gives stillness (no load animation, no scroll reveals): omit stagger_ms");
+      } else {
+        if (isStr(m.moving_visual) && norm(m.moving_visual) === STILL_VISUAL) err(`${q}.moving_visual`, still ? `write exactly "${STILL_VISUAL}"` : `claims stillness, but the replayed chosen motion is ${r.motion ?? `not stillness (${r.reason})`}`);
+        if (!Number.isFinite(m.stagger_ms) || m.stagger_ms < 60 || m.stagger_ms > 90) err(`${q}.stagger_ms`, still ? `in-section stagger of 60-90 ms with a moving visual, or, for the dealt stillness, moving_visual "${STILL_VISUAL}" and no stagger` : "in-section stagger of 60-90 ms");
+      }
       if (m.feedback_all_controls !== true) err(`${q}.feedback_all_controls`, "every control gives hover/press feedback (true)");
     }
   }
@@ -500,6 +622,52 @@ function craft(c, required, root, err) {
       fontLicence(x, r, root, err);
     });
   }
+}
+
+// A446 (issue 464): an optional byte budget the user sets; visual-proof measures it on the local build (Resource Timing) and an unmeasured
+// value is never a pass. A measured byte count against a user-set budget is not a score (no rating is derived from it).
+export const BUDGET_KEYS = ["font_bytes", "image_bytes_first_screen"];
+function budget(b, p, err) {
+  if (!isObj(b) || !Object.keys(b).length) return err(p, `expected {${BUDGET_KEYS.join(", ")}} with at least one (bytes, a positive whole number)`);
+  onlyKeys(b, BUDGET_KEYS, p, err);
+  for (const k of BUDGET_KEYS) if (k in b && !(Number.isInteger(b[k]) && b[k] > 0)) err(`${p}.${k}`, "a positive whole number of bytes (the encoded size the browser transfers)");
+}
+
+// A447 (issue 465): the user's approval of the draft visual (DIRECTION.md step 7), optional. The comp is shown after the deal, so the
+// approval references the user's answer as an override does (QUESTION_REF; an INTENT.md decision predates it). The hash is checked only
+// when the file resolves in the project (a comp may stay in the run folder). Nothing here judges the comp or the idea (A82).
+// Review: the file is read only when its real path (links resolved) is inside the project's real path and it is at most COMP_HASH_MAX
+// bytes; otherwise, as for a missing file, only the shape is checked. The computed digest is never printed. The approval may not name a
+// question an override's approval names (the same rule and normaliser as A445 for the redesign approval).
+export const COMP_SKIPPED = "skipped: no image tool";
+export const COMP_HASH_MAX = 50 * 1024 * 1024;
+const compOverrideApprovals = (doc) => {
+  const o = doc?.creative_direction?.deal?.overrides;
+  return Array.isArray(o) ? o.filter((x) => isObj(x) && isStr(x.user_approval)).map((x) => x.user_approval) : [];
+};
+function insideReal(root, f) {
+  try {
+    const r = realpathSync(root), t = realpathSync(f);
+    return t.startsWith(r.endsWith(sep) ? r : r + sep) ? t : null;
+  } catch { return null; }
+}
+function comp(x, p, root, err, overrideApprovals = []) {
+  if (x === COMP_SKIPPED) return;
+  if (!isObj(x)) return err(p, `expected {file, sha256, user_approval} or "${COMP_SKIPPED}"`);
+  onlyKeys(x, ["file", "sha256", "user_approval"], p, err);
+  if (!isStr(x.user_approval)) err(`${p}.user_approval`, "the comp needs the user's approval (the answered question); ask with NEEDS_INPUT");
+  else if (NOT_USER.test(x.user_approval)) err(`${p}.user_approval`, "the approval must come from the user, not from the designer or an assumption");
+  else if (!QUESTION_REF.test(x.user_approval)) err(`${p}.user_approval`, "reference the user's answer to the comp question: questions/<NNN>.answer.md or Q<n> of the NEEDS_INPUT round (not a meeting or review; an INTENT.md decision predates the comp)");
+  else if (overrideApprovals.some((a) => [...questionRefs(x.user_approval)].some((n) => questionRefs(a).has(n)))) err(`${p}.user_approval`, "an override's approval answers another question: the comp needs the user's answer to its own question");
+  const hashOk = typeof x.sha256 === "string" && /^[0-9a-f]{64}$/.test(x.sha256);
+  if (!hashOk) err(`${p}.sha256`, "the sha256 of the comp file: 64 lowercase hex characters");
+  if (!safeRel(x.file) || win32.isAbsolute(x.file) || /^[A-Za-z]:/.test(x.file)) return err(`${p}.file`, "the comp image's path in the project or the run folder (relative, no .., no drive)");
+  if (!root || !hashOk) return;
+  const f = insideReal(root, resolve(root, x.file));
+  if (!f) return;
+  const st = statSync(f);
+  if (!st.isFile() || st.size > COMP_HASH_MAX) return;
+  if (createHash("sha256").update(readFileSync(f)).digest("hex") !== x.sha256) err(`${p}.sha256`, `does not match ${x.file}: the approved comp was changed or another file is named`);
 }
 
 // A font in craft.fonts needs a verifiable licence reference: an open family of the bundled licence directory

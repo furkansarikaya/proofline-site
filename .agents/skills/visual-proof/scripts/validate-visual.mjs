@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { dirname, join, resolve, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DESIGN_CHECKS, DESIGN_STATIC_CHECKS, DESIGN_MODES, DESIGN_VIEWPORTS, DESIGN_STATUSES, DESIGN_NOT_APPLICABLE_NOTE, DESIGN_NA_NOTES, ENGLISH_PAGE_NOTE,
-  CRITIQUE_IDS, CRITIQUE_STATUSES, LIVE_THING_MODES, UX_REVIEW_STATUSES, CHART_TYPE_ID, NOTHING_TO_MEASURE, TEXT_ONLY_CHECKS, TEXT_ONLY_NOTE, designApplies, designHolds, designThresholdError, checkPageKinds, expectedChecks, pageKindOf } from "./design-audit.mjs";
+  CRITIQUE_IDS, CRITIQUE_STATUSES, LIVE_THING_MODES, UX_REVIEW_STATUSES, CHART_TYPE_ID, NOTHING_TO_MEASURE, TEXT_ONLY_CHECKS, TEXT_ONLY_NOTE, designApplies, designHolds, designMotionMin, designThresholdError, BUDGET_KEY, checkPageKinds, expectedChecks, lowerKindErrors, pageKindOf, pageModeOf } from "./design-audit.mjs";
 import { validateLint } from "./lint-source.mjs";
 
 export const SCHEMA = "visual-proof/1";
@@ -161,11 +161,34 @@ export function textOnlyError(m, page, kinds, design) {
   return null;
 }
 
+// A441 (issue 459): `design.motion_min` below the documented 3/3 is a deliberate stillness, never a choice: it is { load: 0, scroll: 0 }
+// exactly, and only when the deal of the UI spec, replayed by ui-design (--ui), gives the chosen alternative the stillness motion
+// (opt.motion). A replayed stillness requires 0/0; every other motion keeps 3/3 or a stricter minimum. A count that is not measured
+// stays not_measured (INCONCLUSIVE), whatever the minimum.
+export function motionMinError(mm, motion, why) {
+  if (!isObj(mm) || !Number.isInteger(mm.load) || !Number.isInteger(mm.scroll)) return null; // the shape is checked per item
+  const doc = designMotionMin({});
+  if (motion === "stillness") return mm.load === 0 && mm.scroll === 0 ? null : `the replayed deal (--ui) gives stillness: design.motion_min is { load: 0, scroll: 0 } (got ${JSON.stringify(mm)}); set it in the config and measure again`;
+  if (mm.load >= doc.load && mm.scroll >= doc.scroll) return null;
+  return `design.motion_min ${JSON.stringify(mm)} is weaker than the documented { load: ${doc.load}, scroll: ${doc.scroll} }: only a stillness deal replayed from the UI spec (--ui <ui.json>) takes { load: 0, scroll: 0 }${motion ? ` (the replayed motion is ${motion})` : why ? ` (${why})` : " (no --ui: nothing was replayed)"}`;
+}
+
+// The replayed chosen motion of a UI spec (A441): ui-design replays its own deal from its bundled library. visual-proof is installable alone,
+// so ui-design is loaded from the sibling skill folder when present; without it nothing is replayed (and 0/0 is refused).
+export async function uiMotion(ui) {
+  let mod;
+  try { mod = await import(new URL("../../ui-design/scripts/validate-ui.mjs", import.meta.url).href); } catch { return { motion: null, reason: "ui-design is not installed next to visual-proof: the deal cannot be replayed" }; }
+  // A441 review: never the bare replay of whatever deal a file names; the whole spec must be valid (deliberateStillness)
+  if (typeof mod.deliberateStillness !== "function") return { motion: null, reason: "the installed ui-design cannot replay the chosen motion (upgrade it)" };
+  try { const r = mod.deliberateStillness(ui); return r.still ? { motion: "stillness", mode: r.mode } : { motion: null, reason: r.reason }; } catch (e) { return { motion: null, reason: `deal replay failed: ${e.message}` }; }
+}
+
 export function validateReport(report, opt = {}) {
   const errors = [];
   const err = (m) => errors.push(m);
   if (!isObj(report)) return { valid: false, errors: ["report must be a JSON object"] };
   if (report.page_kinds !== undefined) for (const e of checkPageKinds(report.page_kinds)) err(e);
+  if (isObj(report.design)) for (const e of lowerKindErrors(report.page_kinds, report.design.mode)) err(e); // A440 review
   const root = opt.root ?? ".";
   const hashes = new Map();
   const checkFile = (where, ev) => {
@@ -442,6 +465,13 @@ export function validateReport(report, opt = {}) {
     } else {
       const arr = (k) => (Array.isArray(design[k]) ? design[k] : design[k] === undefined ? [] : (err(`design.${k} must be an array`), []));
       const pages = arr("pages"), items = arr("items"), shots = arr("screenshots"), scenes = arr("scenes"), images = arr("images"), dnm = arr("not_measured");
+      // A446: the optional byte budget (the UI spec's craft.budget): positive whole bytes per key
+      const budget = design.budget;
+      if (budget !== undefined && !(isObj(budget) && Object.keys(budget).length && Object.entries(budget).every(([k, v]) => Object.values(BUDGET_KEY).includes(k) && Number.isInteger(v) && v > 0))) err(`design.budget must be {${Object.values(BUDGET_KEY).join(", ")}} with positive whole numbers of bytes`);
+      const mme = motionMinError(design.motion_min, opt.motion, opt.motionWhy);
+      if (mme) err(mme);
+      // the deal was run for the surface this report measures: its mode is the group's or a page's own
+      if (opt.motion === "stillness" && opt.motionMode !== undefined && design.mode !== opt.motionMode && !pages.some((x) => isObj(x) && x.mode === opt.motionMode)) err(`the UI spec's stillness deal was run for mode ${opt.motionMode}, which no page of design (mode ${design.mode}) is measured in`);
       if (!Array.isArray(design.pages) || !Array.isArray(design.items)) err("design run needs pages[] and items[]");
       const same = Array.isArray(design.viewports) && design.viewports.length === DESIGN_VIEWPORTS.length && DESIGN_VIEWPORTS.every((v, i) => design.viewports[i]?.name === v.name && design.viewports[i]?.width === v.width);
       if (!same) err(`design.viewports must be ${DESIGN_VIEWPORTS.map((v) => `${v.name} ${v.width}`).join(", ")} (the design group's own viewports)`);
@@ -453,9 +483,13 @@ export function validateReport(report, opt = {}) {
         else if (p.status === "not_measured" && !/^not an HTML response/.test(p.reason)) designNm.push(`page ${p.screen}`);
         if (p.language !== undefined && !str(p.language)) err(`${w}: language must be a non-empty string`);
         if (!p.static && p.language === undefined) err(`${w}: a page that is neither static nor a language entry measures nothing`);
+        // A440: a page is judged in its page kind's own visitor_mode (the report's page_kinds), else the design group's
+        const want = pageModeOf(report.page_kinds, p.path, design.mode);
+        if ((p.mode ?? design.mode) !== want) err(`${w}: mode ${p.mode ?? design.mode} is not the mode ${want} of its page kind (page_kinds visitor_mode) or of the design group`);
         pg.set(p.screen, p);
       }
       const pageOf = (name) => pg.get(name) || [...pg.values()].find((p) => p.path === name);
+      const modeAt = (name) => { const p = pageOf(name); return p ? pageModeOf(report.page_kinds, p.path, design.mode) : design.mode; };
       for (const [i, s] of shots.entries()) {
         const w = `design.screenshots[${i}]`;
         if (!isObj(s) || !str(s.screen) || !dvp.has(s.viewport) || !pageOf(s.screen)) { err(`${w}: needs a listed page and a design viewport`); continue; }
@@ -475,7 +509,9 @@ export function validateReport(report, opt = {}) {
         if (!str(m.selector)) err(`${w}: selector is required`);
         if (!str(m.threshold)) err(`${w}: threshold is required`);
         if (!DESIGN_STATUSES.includes(m.status)) { err(`${w}: status must be ${DESIGN_STATUSES.join("|")}`); continue; }
-        if (str(m.threshold)) { const te = designThresholdError(m.check, design.mode, m.viewport, m.threshold); if (te) err(`${w}: ${te}`); }
+        const mmode = modeAt(m.screen);
+        if (BUDGET_KEY[m.check] && (!pageOf(m.screen) || pageOf(m.screen).status !== "measured" || !pageOf(m.screen).static || m.viewport !== "wide")) err(`${w}: a budget item names a measured static page at wide`);
+        if (str(m.threshold)) { const te = designThresholdError(m.check, mmode, m.viewport, m.threshold, isObj(design.budget) ? design.budget : undefined); if (te) err(`${w}: ${te}`); }
         if (m.status === "pass" || m.status === "fail") {
           if (typeof m.value !== "number" || !Number.isFinite(m.value)) err(`${w}: a ${m.status} item needs a numeric value (got ${JSON.stringify(m.value)})`);
           const holds = designHolds(m.value, m.threshold);
@@ -500,10 +536,10 @@ export function validateReport(report, opt = {}) {
           if (own && m.screenshot === undefined) err(`${w}: a measured ${m.check} item needs the page screenshot`);
         } else if (m.status === "not_measured") {
           if (!str(m.reason ?? m.note)) err(`${w}: not_measured needs a reason`);
-          else if (!NOTHING_TO_MEASURE.includes(m.reason ?? m.note)) designNm.push(`${m.id} ${m.check} at ${m.screen}/${m.viewport}`);
+          else if (BUDGET_KEY[m.check] || !NOTHING_TO_MEASURE.includes(m.reason ?? m.note)) designNm.push(`${m.id} ${m.check} at ${m.screen}/${m.viewport}`);   // A446: an unmeasured budget is never "nothing to measure"
         }
         else {
-          const byMode = !designApplies(m.check, design.mode) && DESIGN_NA_NOTES[m.check] !== undefined && m.note === DESIGN_NA_NOTES[m.check];
+          const byMode = !designApplies(m.check, mmode) && DESIGN_NA_NOTES[m.check] !== undefined && m.note === DESIGN_NA_NOTES[m.check];
           const english = m.check === "design_untranslated" && m.note === ENGLISH_PAGE_NOTE;
           // U7 (A380): the text-only note only on a page whose kind is declared text_only and whose recorded facts show no visual, image or motion
           const textOnly = m.note === TEXT_ONLY_NOTE;
@@ -512,7 +548,7 @@ export function validateReport(report, opt = {}) {
           else if (!str(m.note)) err(`${w}: not_applicable needs a note`);
         }
         if (m.screenshot !== undefined) checkFile(`${w}.screenshot`, m.screenshot);
-        if (!designApplies(m.check, design.mode) && m.status !== "not_applicable") err(`${w}: ${m.check} does not apply in ${design.mode} mode; the item must be not_applicable`);
+        if (!designApplies(m.check, mmode) && m.status !== "not_applicable") err(`${w}: ${m.check} does not apply in ${mmode} mode; the item must be not_applicable`);
         designItems.push(m);
       }
       const accounted = (check, page, viewport) => designItems.some((m) => m.check === check && (m.screen === page.screen || m.screen === page.path) && (!viewport || m.viewport === viewport))
@@ -520,7 +556,7 @@ export function validateReport(report, opt = {}) {
       for (const p of pg.values()) {
         if (p.status !== "measured") { if (designItems.some((m) => m.screen === p.screen)) err(`design page ${p.screen}: a page that is not measured has no items`); continue; }
         for (const v of dvp) {
-          const want = expectedChecks(p, design.mode, v);
+          const want = expectedChecks(p, modeAt(p.screen), v);
           for (const check of want) if (!accounted(check, p, v)) err(`design page ${p.screen} at ${v}: ${check} is neither measured nor listed as not_measured`);
           const shotted = shots.some((s) => s.screen === p.screen && s.viewport === v);
           const allNm = designItems.filter((m) => m.screen === p.screen && m.viewport === v).every((m) => m.status === "not_measured");
@@ -529,6 +565,7 @@ export function validateReport(report, opt = {}) {
         if (p.static) {
           for (const c of ["design_motion_count", "design_reduced_motion", "design_no_script_visible"]) if (!accounted(c, p)) err(`design page ${p.screen}: ${c} is neither measured nor listed as not_measured`);
           if (str(design.image_ledger) && !accounted("design_image_ledger", p)) err(`design page ${p.screen}: design_image_ledger is neither measured nor listed as not_measured (an image ledger is configured)`);
+          if (isObj(design.budget)) for (const [check, key] of Object.entries(BUDGET_KEY)) if (key in design.budget && !accounted(check, p, "wide")) err(`design page ${p.screen}: ${check} is neither measured nor listed as not_measured (design.budget.${key} is set)`);
         }
       }
       for (const [i, n] of dnm.entries()) { if (!isObj(n) || !DESIGN_CHECKS.includes(n.check) || !str(n.reason)) err(`design.not_measured[${i}]: needs a known design check and a reason`); else designNm.push(`${n.check} at ${n.screen ?? n.scene ?? "?"}/${n.viewport ?? "-"}`); }
@@ -626,10 +663,16 @@ export function validateReport(report, opt = {}) {
     lintBlocking = (isObj(lint) && Array.isArray(lint.findings) ? lint.findings : []).filter((f) => isObj(f) && f.severity === "blocking");
   }
 
+  // A446: a budget the UI spec sets (--ui craft.budget) is measured by this report with that budget or a stricter one, else the result is not PASS
+  if (isObj(opt.budget)) for (const [check, key] of Object.entries(BUDGET_KEY)) {
+    if (!Number.isInteger(opt.budget[key])) continue;
+    const set = isObj(report.design) && isObj(report.design.budget) ? report.design.budget[key] : undefined;
+    if (!(Number.isInteger(set) && set <= opt.budget[key])) designNm.push(`craft.budget.${key} ${opt.budget[key]} of the UI spec is not measured (design.budget.${key} is ${set ?? "absent"}; ${check})`);
+  }
   // --- result --------------------------------------------------------------------------------------------
   // A428 (issue 422): with opt.base, a failed measured, seo or design item measured with the same result on the base revision under the same
   // command (baseSame) is information; `base.computed` is the result without those items. `computed` itself never changes.
-  const base = opt.base !== undefined ? baseComparison(report, opt.base, opt.baseRoot ?? ".", { measured, seoItems, designItems }) : null;
+  const base = opt.base !== undefined ? baseComparison(report, opt.base, opt.baseRoot ?? ".", { measured, seoItems, designItems, motion: { motion: opt.motion, motionMode: opt.motionMode, motionWhy: opt.motionWhy } }) : null;
   const result = (skip) => {
     const reasons = [];
     let computed;
@@ -700,12 +743,12 @@ const itemKey = (kind, m) => JSON.stringify([kind, m.check, m.screen ?? m.page ?
  * the task is never one (a criterion is not proven by "the base fails too"). `usable` is false, with `why`, when the base report is invalid, was measured under
  * another command or does not name its revision (40 hex). Everything that is not matched stays as it is.
  */
-export function baseComparison(report, base, baseRoot, { measured, seoItems, designItems }) {
+export function baseComparison(report, base, baseRoot, { measured, seoItems, designItems, motion = {} }) {
   const out = { usable: false, why: "", revision: "", same: [], computed: "", reasons: [] };
   if (!isObj(base)) { out.why = "the base report is not a JSON object"; return out; }
   out.revision = typeof base.revision === "string" ? base.revision : "";
   if (!/^[0-9a-f]{40}$/.test(out.revision)) { out.why = "the base report does not name the revision it measured (revision: 40 hex; measure.mjs --revision)"; return out; }
-  const v = validateReport(base, { root: baseRoot });
+  const v = validateReport(base, { root: baseRoot, ...motion }); // A441: the base is judged with the same replayed motion (--ui)
   if (!v.valid) { out.why = `the base report is invalid: ${v.errors.slice(0, 3).join("; ")}`; return out; }
   if (commandOf(base) !== commandOf(report)) { out.why = "the base report was measured under another command (class, tool, scanner, viewports, screens or interactions differ)"; return out; }
   if (base.revision_checked !== REVISION_CHECKED) { out.why = `the base report does not say its revision was checked (revision_checked: "${REVISION_CHECKED}", written by measure.mjs --revision)`; return out; }
@@ -773,10 +816,10 @@ function rowsOf(report, fails, judged, seoItems = [], designItems = [], lintBloc
 
 export const submitReason = (r) => `visual INCONCLUSIVE: ${r.reasons.slice(0, 6).join("; ").replace(/["|\n]/g, "/")}${r.reasons.length > 6 ? `; +${r.reasons.length - 6} more` : ""}; not a FAIL; measure the missing cells or the user waives`;
 
-function main(argv) {
+async function main(argv) {
   const usage = "usage: validate-visual.mjs <report.json> [--class STANDARD|COMPLEX|CRITICAL] [--plan PLAN.md] [--spec FILE]... [--ui ui.json] [--base BASE/report.json] [--rows] [--json]";
   const read = (p) => { try { return readFileSync(p, "utf8"); } catch (e) { console.error(`cannot read ${p}: ${e.message}`); process.exit(2); } };
-  let file, cls, planText, basis, baseFile;
+  let file, cls, planText, basis, baseFile, ui;
   const specTexts = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -784,7 +827,7 @@ function main(argv) {
     else if (a === "--base") baseFile = argv[++i];
     else if (a === "--plan") planText = read(argv[++i]);
     else if (a === "--spec") specTexts.push(read(argv[++i]));
-    else if (a === "--ui") { try { basis = JSON.parse(read(argv[++i]))?.creative_direction?.basis; } catch (e) { console.error(`invalid JSON in --ui: ${e.message}`); return 2; } }
+    else if (a === "--ui") { try { ui = JSON.parse(read(argv[++i])); basis = ui?.creative_direction?.basis; } catch (e) { console.error(`invalid JSON in --ui: ${e.message}`); return 2; } }
     else if (a === "--rows" || a === "--json") continue;
     else if (a.startsWith("--") || file) { console.error(usage); return 2; }
     else file = a;
@@ -794,7 +837,8 @@ function main(argv) {
   try { report = JSON.parse(read(file)); } catch (e) { console.error(`invalid JSON in ${file}: ${e.message}`); return 2; }
   let baseReport;
   if (baseFile) { try { baseReport = JSON.parse(read(baseFile)); } catch (e) { console.error(`invalid JSON in ${baseFile}: ${e.message}`); return 2; } }
-  const r = validateReport(report, { cls, planText, specTexts, basis, root: dirname(resolve(file)), ...(baseFile ? { base: baseReport, baseRoot: dirname(resolve(baseFile)) } : {}) });
+  const m = ui === undefined ? undefined : await uiMotion(ui);
+  const r = validateReport(report, { cls, planText, specTexts, basis, ...(isObj(ui?.craft?.budget) ? { budget: ui.craft.budget } : {}), ...(m ? { motion: m.motion, motionMode: m.mode, motionWhy: m.reason } : {}), root: dirname(resolve(file)), ...(baseFile ? { base: baseReport, baseRoot: dirname(resolve(baseFile)) } : {}) });
   if (argv.includes("--json")) console.log(JSON.stringify(r, null, 2));
   else {
     r.errors.forEach((e) => console.error(`error: ${e}`));
@@ -810,4 +854,4 @@ function main(argv) {
   return r.valid ? 0 : 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main(process.argv.slice(2)));
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2)).then((code) => process.exit(code));

@@ -20,10 +20,11 @@ import { evidenceRunCounts, fixRoundsDone, reportExecution, reportFacts } from '
 import { requireRun, runDir } from './runs.mjs';
 import { languageFailText, languageScanFiles } from './language.mjs';
 import { asciiLower } from './shellglob.mjs';
-import { carriedFindings, fixRoundsLedger, fixRoundsUsed, gateLatestFile, maxFixRounds, maxSecretsFixRounds, requiredGates, riskNotRerun, riskUnsupported, secretsFixRoundsLedger } from './gates.mjs';
+import { carriedFindings, fixRoundsLedger, fixRoundsSegments, fixRoundsUsed, gateLatestFile, maxFixRounds, maxSecretsFixRounds, requiredGates, riskNotRerun, riskUnsupported, secretsFixRoundsLedger } from './gates.mjs';
 import { sha256, sha256File } from './hash.mjs';
 import { humanChecks, records, sectionLines } from './taskfile.mjs';
 import { freshness } from './commands/verify.mjs';
+import { runSourceAdapter } from './statusblock.mjs';
 import { unrecordedIssue } from './trackersync.mjs';
 import { listNames } from './ledger.mjs';
 import { latin1Buf } from './wirebytes.mjs';
@@ -282,7 +283,7 @@ function claimsCheck(ctx, id, file) {
   const gn = requiredGates(ctx, dir).length;
   const fr = fixRoundsUsed(ctx, dir); const fm = maxFixRounds(ctx, dir); const done = fixRoundsDone(ctx, dir); const led = fixRoundsLedger(ctx, dir);
   const rz = String(ledgerRows(ctx, dir, 'refreeze').length);
-  const tests = [wt, wp, wt - wp]; const gates = [gn, 0]; const rounds = [fr, fm, done, led, secretsFixRoundsLedger(ctx, dir), maxSecretsFixRounds(ctx)]; const refz = [Number(rz)];   // A423: the SECRETS rounds line too
+  const tests = [wt, wp, wt - wp]; const gates = [gn, 0]; const rounds = [fr, fm, done, led, secretsFixRoundsLedger(ctx, dir), maxSecretsFixRounds(ctx), ...fixRoundsSegments(ctx, dir).flatMap((s) => [s.used, s.max])]; const refz = [Number(rz)];   // A423: the SECRETS rounds line too; A433: the per-segment counts of the Facts line too
   const tlab = `worker-evidence run records: total ${wt}, ended pass ${wp}, ended fail ${wt - wp}; no record counts individual tests`;
   const glab = `required gates ${gn}`; const rlab = `used ${led}, maximum ${fm}`; const zlab = `refreezes ${rz}`;
   /** @type {string[]} */ const bad = [];
@@ -516,9 +517,10 @@ export function restoreSibling(file, before, dirExisted) {
 
 /** `publish_completion_report ID [ADAPTER]` @param {Context} ctx @param {string} id @param {string} given */
 export function publishCompletionReport(ctx, id, given) {
-  const adapter = given !== '' ? given : ctx.config().get('tasks.adapter', 'markdown');
   requireRun(ctx, id);
   const dir = runDir(ctx, id);
+  // A437 (issue 449): a run that recorded markdown as its task source (a local task started from free text under a tracker) publishes to its task file
+  const adapter = given !== '' ? given : runSourceAdapter(ctx, dir);
   requireLead(ctx);
   if (sectionValue(ctx, dir, 'execution', 'state') !== 'CODE_DONE') fail('completion report may only be published after CODE_DONE');
   verifySeal(ctx, id, dir);

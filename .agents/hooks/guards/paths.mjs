@@ -36,6 +36,18 @@ export function alwaysProtected(rel0) {
 }
 
 /**
+ * A442 (issue 460): the record of the tracker issues proofline created (`.agents/local/tracker/`, core adapters/lib.mjs createdRecord) lets `task-op edit` reach an issue
+ * with no run, so no agent writes it, in a run or not, the lead and every role alike (with no run the other `.agents/local/` rules hold for the lead's session only).
+ * A folder that holds it (`.agents`, `.agents/local`) is refused too as a written operand (a mv, cp, rsync, ln, tar -C or unzip -d destination, a mv or rm source), so
+ * a record made elsewhere is not moved or copied into place. Lower case on every platform (a volume that folds case reaches the same folder; on another it only
+ * over-refuses a spelling nobody uses). @param {string} rel0
+ */
+export function controlRecord(rel0) {
+  const rel = lowerAscii(rel0).replace(/\/+$/, '');
+  return rel === '.agents' || rel === '.agents/local' || rel === '.agents/local/tracker' || rel.startsWith('.agents/local/tracker/');
+}
+
+/**
  * The spelling the deny-lists use for the names they know. A volume that folds case (NTFS always; elsewhere what the probe of lib/fscase.mjs finds, A278) lets a
  * file that does not exist yet keep the case it was typed with: `.CLAUDE/Settings.Local.json` and `.agents/runs/ID/Gates/x` become `.claude/settings.local.json` and
  * `.agents/runs/ID/gates/x` before any comparison. Names fold by NFC and lower case (lib/fscase.mjs fold), so a different Unicode normalization form is fixed too.
@@ -371,7 +383,8 @@ export async function pathOk(ctx, po) {
   if (po.startsWith(`${run}/scratch/`)) return null;
   if (['.claude/settings.json', '.claude/settings.local.json', '.codex/hooks.json', '.codex/config.toml', '.agents/hooks'].includes(po) || po.startsWith('.agents/hooks/')) return `${po} holds the runtime hooks; it is never edited during a run`;
   if ([`${run}/RUN.yaml`, `${run}/LEDGER.log`, `${run}/HOOKS.log`, `${run}/mutation_budget`, `${run}/ADVISORY_CHECK.json`].includes(po)
-    || ['gates/', 'approvals/', 'waivers/', 'questions/', 'decisions/', 'dispatch/', 'worker-evidence/', 'ci-fix/'].some((d) => po.startsWith(`${run}/${d}`))
+    || ['gates/', 'approvals/', 'waivers/', 'questions/', 'decisions/', 'dispatch/', 'worker-evidence/', 'ci-fix/', 'reviews/test-trust/tests/mutants/'].some((d) => po.startsWith(`${run}/${d}`))
+    || po === `${run}/reviews/test-trust/tests/mutants`   // A439: the recorded mutation diffs, sealed by their sha; build-record mutant-record is their only writer
     || (po.startsWith(`${run}/results/`) && (po.endsWith('.result.md') || po.slice(run.length + 9).startsWith('dispatch-')))
     || po === '.agents/local' || po.startsWith('.agents/local/')) {
     return `${po} is written only by agent.sh and the runtime hooks`;
@@ -438,7 +451,7 @@ async function planScope(ctx, plan) {
   return out;
 }
 
-const NR_STATE = ['.agents/runs/*/RUN.yaml', '.agents/runs/*/LEDGER.log', '.agents/runs/*/HOOKS.log', '.agents/runs/*/mutation_budget', '.agents/runs/*/ADVISORY_CHECK.json', '.agents/runs/*/gates/*', '.agents/runs/*/approvals/*', '.agents/runs/*/waivers/*', '.agents/runs/*/questions/*', '.agents/runs/*/decisions/*', '.agents/runs/*/dispatch/*', '.agents/runs/*/worker-evidence/*', '.agents/runs/*/ci-fix/*', '.agents/runs/*/results/*.result.md', '.agents/runs/*/results/dispatch-*', '.agents/hooks', '.agents/hooks/*'];
+const NR_STATE = ['.agents/runs/*/reviews/test-trust/tests/mutants', '.agents/runs/*/reviews/test-trust/tests/mutants/*', '.agents/runs/*/RUN.yaml', '.agents/runs/*/LEDGER.log', '.agents/runs/*/HOOKS.log', '.agents/runs/*/mutation_budget', '.agents/runs/*/ADVISORY_CHECK.json', '.agents/runs/*/gates/*', '.agents/runs/*/approvals/*', '.agents/runs/*/waivers/*', '.agents/runs/*/questions/*', '.agents/runs/*/decisions/*', '.agents/runs/*/dispatch/*', '.agents/runs/*/worker-evidence/*', '.agents/runs/*/ci-fix/*', '.agents/runs/*/results/*.result.md', '.agents/runs/*/results/dispatch-*', '.agents/hooks', '.agents/hooks/*'];
 
 /** `nr_path_ok REL` (A169): may the lead (main session) write REL while NO run is active? @param {import('../lib/context.mjs').HookContext} ctx @param {string} np @returns {Promise<string | null>} */
 export async function nrPathOk(ctx, np) {

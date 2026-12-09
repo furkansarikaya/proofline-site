@@ -307,10 +307,18 @@ export function carriedWaiver(ctx, dir, rec, finding, bound) {
   const gate = gateField(ctx, rec, 'gate');
   if (gate === 'SECRETS' || gate === 'SECURITY') return '';
   if (gate === 'VERIFY') { const v = visualEntryWaiver(ctx, dir, rec, finding, bound); if (v !== '') return v; }
-  const same =bound.filter((n) => gateField(ctx, `${dir}/waivers/${n}`, 'gate') === gate);
-  if (same.length === 0) return '';
   const ck = findingWaiverKey(ctx, rec, finding);
   if (ck === '') return '';
+  return waiverByKey(ctx, dir, gate, ck, blockingFindingIds(ctx, rec).filter((x) => findingWaiverKey(ctx, rec, x) === ck).length, bound);
+}
+
+/**
+ * The bound waiver of GATE whose waived finding has the key CK (A414), when a record carries HERE blocking findings with that key and an earlier waived record had at least as many; '' else.
+ * @param {Context} ctx @param {string} dir @param {string} gate @param {string} ck @param {number} here @param {string[]} bound
+ */
+function waiverByKey(ctx, dir, gate, ck, here, bound) {
+  const same = bound.filter((n) => gateField(ctx, `${dir}/waivers/${n}`, 'gate') === gate);
+  if (same.length === 0) return '';
   /** @type {Map<string, Set<string>>} */ const perRecord = new Map();
   let first = '';
   for (const n of same) {
@@ -326,8 +334,26 @@ export function carriedWaiver(ctx, dir, rec, finding, bound) {
   }
   if (first === '') return '';
   const most = Math.max(...[...perRecord.values()].map((s) => s.size));
-  const here = blockingFindingIds(ctx, rec).filter((x) => findingWaiverKey(ctx, rec, x) === ck).length;
   return here <= most ? first : '';
+}
+
+/**
+ * A433 (issue 447 AC-3): the waiver that will carry each blocking row of a result before it is recorded, so the result file prints `waived (waivers/NNN)` for a finding the user
+ * already waived and never `blocking` again. The same key and the same count rule as `carriedWaiver` (the gate's own decision on the record, which this does not replace: the record
+ * keeps the row blocking and `findingWaived` still decides). SECRETS and SECURITY never; the not-mutated row of A402 never (its waiver stands only while SECRETS and SECURITY pass,
+ * which is decided on the record). @param {Context} ctx @param {string} dir @param {string} gate @param {string} focus @param {string} fp the content the result is for
+ * @param {string[]} rows `severity|path:line|finding|evidence` @returns {string[]} per row the waiver file name, or ''
+ */
+export function carriedWaiversForRows(ctx, dir, gate, focus, fp, rows) {
+  const none = rows.map(() => '');
+  if (gate === '' || gate === 'SECRETS' || gate === 'SECURITY') return none;
+  const bound = boundNames(ctx, dir, 'waivers', 'waive$', listNames(`${dir}/waivers`, /^[0-9]{3}-.*\.yaml$/));
+  if (bound.length === 0) return none;
+  const keys = rows.map((r) => {
+    const c = r.split('|');
+    return c[0] !== 'blocking' || (c[2] ?? '').startsWith(NOT_MUTATED_TEXT) ? '' : rowWaiverKey(ctx, gate, focus, fp, `-|${r}`);
+  });
+  return keys.map((k) => (k === '' ? '' : waiverByKey(ctx, dir, gate, k, keys.filter((x) => x === k).length, bound)));
 }
 
 /** The run-relative path a finding's location names (`.agents/runs/<ID>/` and a `:line` suffix dropped). @param {string} loc @param {string} id */
@@ -484,33 +510,39 @@ export function findingWaiverKey(ctx, rec, fid) {
   return ctx.once(`waiver-key:${rec}:${hashOnce(ctx, rec)}:${fid}`, () => {
     const row = findingRows(ctx, rec).find((r) => r.split('|')[0] === fid);
     if (row === undefined) return '';
-    const cols = row.split('|');
-    const loc = (cols[2] ?? '').replace(/ /g, '');
-    const fp = gateField(ctx, rec, 'fingerprint');
-    const fc = gateField(ctx, rec, 'focus');
-    if (!loc.includes(':')) return '';
-    const p = loc.slice(0, loc.lastIndexOf(':'));
-    const m = /^([0-9]+)(?:-([0-9]+))?$/.exec(loc.slice(loc.lastIndexOf(':') + 1));
-    if (m === null || p === '') return '';
-    const from = Number(m[1]); const to = m[2] === undefined ? from : Number(m[2]);
-    if (!(from >= 1 && to >= from && to - from < 2000)) return '';
-    const text = treeText(ctx, `${fp}:${p}`);
-    if (text === null) return '';
-    const lines = text.split('\n').map((l) => l.replace(/^[ \t\n\v\f\r]*/, '').replace(/[ \t\n\v\f\r]*$/, ''));
-    if (to > lines.length) return '';
-    const content = lines.slice(from - 1, to).join('\n');
-    if (!/[^ \t\n\v\f\r]/.test(content)) return '';
-    // the place among equal (trimmed) contents before it, counted on the same trimmed form the key hashes
-    let ord = 0;
-    for (let i = 0; i + (to - from) < from - 1; i++) if (lines.slice(i, i + (to - from) + 1).join('\n') === content) ord++;
-    // A424 (issue 421 AC-5): the reviewer's rule id from the shipped list (`rule:` in the evidence) is the stable part first, narrowed by the A414 code when the finding has one
-    // (`F004 over_budget` and `F004 real_wait` are both test-slow); `other` carries nothing (the words decide); `security` has no key: such a row is asked every round
-    const rule = findingRuleId(cols.slice(4).join('|')).id;
-    if (rule === 'security') return '';
-    const code = findingCode(cols[3] ?? '');
-    const what = rule !== '' && rule !== 'other' ? `rule ${rule}${code !== '' ? ` code ${code}` : ''}` : code !== '' ? `code ${code}` : `words ${wordsOf(cols[3] ?? '')}`;
-    return blobId(`${gateField(ctx, rec, 'gate')}\t${fc === '' ? '-' : fc}\t${p}@${blobId(content).slice(0, 12)}\t${ord}\t${what}\n`);
+    return rowWaiverKey(ctx, gateField(ctx, rec, 'gate'), gateField(ctx, rec, 'focus'), gateField(ctx, rec, 'fingerprint'), row);
   });
+}
+
+/**
+ * The key of `findingWaiverKey` for a row `id|severity|loc|text|evidence` of GATE and focus FC on the content FP (A433: also for a row not yet recorded).
+ * @param {Context} ctx @param {string} gate @param {string} fc @param {string} fp @param {string} row
+ */
+function rowWaiverKey(ctx, gate, fc, fp, row) {
+  const cols = row.split('|');
+  const loc = (cols[2] ?? '').replace(/ /g, '');
+  if (!loc.includes(':')) return '';
+  const p = loc.slice(0, loc.lastIndexOf(':'));
+  const m = /^([0-9]+)(?:-([0-9]+))?$/.exec(loc.slice(loc.lastIndexOf(':') + 1));
+  if (m === null || p === '') return '';
+  const from = Number(m[1]); const to = m[2] === undefined ? from : Number(m[2]);
+  if (!(from >= 1 && to >= from && to - from < 2000)) return '';
+  const text = treeText(ctx, `${fp}:${p}`);
+  if (text === null) return '';
+  const lines = text.split('\n').map((l) => l.replace(/^[ \t\n\v\f\r]*/, '').replace(/[ \t\n\v\f\r]*$/, ''));
+  if (to > lines.length) return '';
+  const content = lines.slice(from - 1, to).join('\n');
+  if (!/[^ \t\n\v\f\r]/.test(content)) return '';
+  // the place among equal (trimmed) contents before it, counted on the same trimmed form the key hashes
+  let ord = 0;
+  for (let i = 0; i + (to - from) < from - 1; i++) if (lines.slice(i, i + (to - from) + 1).join('\n') === content) ord++;
+  // A424 (issue 421 AC-5): the reviewer's rule id from the shipped list (`rule:` in the evidence) is the stable part first, narrowed by the A414 code when the finding has one
+  // (`F004 over_budget` and `F004 real_wait` are both test-slow); `other` carries nothing (the words decide); `security` has no key: such a row is asked every round
+  const rule = findingRuleId(cols.slice(4).join('|')).id;
+  if (rule === 'security') return '';
+  const code = findingCode(cols[3] ?? '');
+  const what = rule !== '' && rule !== 'other' ? `rule ${rule}${code !== '' ? ` code ${code}` : ''}` : code !== '' ? `code ${code}` : `words ${wordsOf(cols[3] ?? '')}`;
+  return blobId(`${gate}\t${fc === '' ? '-' : fc}\t${p}@${blobId(content).slice(0, 12)}\t${ord}\t${what}\n`);
 }
 
 /**
@@ -665,6 +697,7 @@ function focusUntouched(ctx, dir, rec, focus, mode, now) {
   if (focus === '-' || focus === '') return false;
   if (gateField(ctx, rec, 'gate') === 'SECRETS') return false;
   if (focus === 'visual') return visualUntouched(ctx, dir, rec, mode, now);
+  if (focus === 'performance' && perfTestsOnly(ctx, dir, rec, mode, now) !== null) return true;
   let pats = '';
   for (const n of riskNames(ctx)) {
     if (ctx.config().get(`risk.${n}.check`, '') !== focus) continue;
@@ -679,6 +712,54 @@ function focusUntouched(ctx, dir, rec, focus, mode, now) {
   const tree = treeDiff(ctx, gateField(ctx, rec, 'fingerprint'), now);
   if (tree === null || tree.length === 0) return false;
   return tree.every((p) => delta.includes(p));
+}
+
+/**
+ * A437 (issue 449): the paths a measured performance record (a pass) stands over, or null. With no benchmark command in the project (probePerformance finds none) a re-dispatch can only
+ * measure what the record measured or end UNSUPPORTED, so the record stands when every path that changed since it (the manifest delta: another content hash, added or removed) is test
+ * code (`strictTestPath`) or a run file: every product path is byte-identical to the one measured. Any other changed path, a benchmark command, a content pattern of the focus, a record
+ * without a manifest or (reuse mode) a tree change the manifest does not explain runs it again (Core invariant 6). @param {Context} ctx @param {string} dir @param {string} rec
+ * @param {string} mode @param {string} now @returns {string[] | null}
+ */
+function perfTestsOnly(ctx, dir, rec, mode, now) {
+  if (gateField(ctx, rec, 'result') !== 'pass') return null;
+  const cfg = ctx.config();
+  let pats = '';
+  for (const n of riskNames(ctx)) {
+    if (cfg.get(`risk.${n}.check`, '') !== 'performance') continue;
+    if (cfg.get(`risk.${n}.content`, '') !== '') return null;
+    pats += ` ${riskPaths(ctx, dir, n)}`;
+  }
+  const delta = manifestDelta(ctx, dir, rec);
+  if (delta === null || delta.length === 0) return null;
+  if (!delta.every((p) => p.startsWith('.agents/') || strictTestPath(ctx, p))) return null;
+  // a changed path the project names as a performance path (a benchmark or load test under tests/) is measured again, whatever its kind
+  if (pats.trim() !== '' && delta.some((p) => pathMatches(p, pats))) return null;
+  if (probePerformance(ctx) !== '') return null;
+  if (mode === 'reuse') {
+    const tree = treeDiff(ctx, gateField(ctx, rec, 'fingerprint'), now);
+    if (tree === null || tree.length === 0 || !tree.every((p) => delta.includes(p))) return null;
+  }
+  return delta.filter((p) => !p.startsWith('.agents/'));
+}
+
+/**
+ * A437 (issue 449): one line per required gate whose performance focus stands on an earlier measurement over a tests-only change (perfTestsOnly): the record, its fingerprint and the
+ * changed test paths. @param {Context} ctx @param {string} dir @param {string} id @param {string} mode @param {string} now @returns {string[]}
+ */
+export function perfMeasurementCarried(ctx, dir, id, mode, now) {
+  /** @type {string[]} */ const out = [];
+  const key = mode === 'patch' ? 'patch_sha256' : 'fingerprint';
+  for (const g of requiredGates(ctx, dir)) {
+    if (!riskGateFocuses(ctx, dir, g).includes('performance')) continue;
+    const rec = gateLatestFile(ctx, dir, g, 'performance');
+    // the same record gateFocusStatus judges: a record that is no valid gate file is stale there, so it never "stands" here
+    if (rec === '' || !validGateFile(ctx, dir, id, rec) || gateField(ctx, rec, key) === now) continue;
+    const tests = perfTestsOnly(ctx, dir, rec, mode, now);
+    if (tests === null) continue;
+    out.push(`${g}:performance: the earlier measurement ${rec.slice(rec.lastIndexOf('/') + 1)} (fingerprint ${gateField(ctx, rec, 'fingerprint').slice(0, 12)}) stands: only tests changed since (${tests.join(' ')}); not measured again`);
+  }
+  return out;
 }
 
 /**
@@ -739,12 +820,15 @@ function gateInputsUnchanged(ctx, dir, rec, gate, mode, now) {
   return true;
 }
 
-/** `gate_amend_carry ID GATE MODE NOW` @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} mode @param {string} now */
-function gateAmendCarry(ctx, dir, id, gate, mode, now) {
-  const re = lastReopenSeq(ctx, dir);
+/** `gate_amend_carry ID GATE MODE NOW` (BEFORE: the seq of the amend REOPEN to carry over, the last one by default) @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} mode @param {string} now @param {number} [before] */
+function gateAmendCarry(ctx, dir, id, gate, mode, now, before = 0) {
+  const re = before > 0 ? before : lastReopenSeq(ctx, dir);
   if (!(re > 0)) return '';
   if (!['REVIEW_PLAN', 'REVIEW_RULES', 'REVIEW_DATA', 'SECURITY'].includes(gate)) return '';
   const fc = gateFocus(gate);
+  // A434: a gate focus an artifact-only amend named runs again; its old record is never carried over that amend by this rule either
+  const ar = amendReopens(ctx, dir).pop();
+  if (ar !== undefined && gateField(ctx, ar, 'artifact_only') === 'yes' && amendRedo(ctx, ar).includes(`${gate}:${fc}`)) return '';
   let last = '';
   for (const n of gateNames(ctx, dir)) {
     const f = gf(ctx, dir, n);
@@ -752,6 +836,79 @@ function gateAmendCarry(ctx, dir, id, gate, mode, now) {
   }
   if (last === '') return '';
   return validGateFile(ctx, dir, id, last) && gateInputsUnchanged(ctx, dir, last, gate, mode, now) ? last : '';
+}
+
+/** The amend REOPEN records (not the terminal reopens), in seq order. @param {Context} ctx @param {string} dir @returns {string[]} */
+export function amendReopens(ctx, dir) {
+  return gateNames(ctx, dir).filter((n) => n.endsWith('-REOPEN.yaml')).map((n) => gf(ctx, dir, n)).filter((f) => gateField(ctx, f, 'reopened_from') === '');
+}
+
+/** The `GATE:FOCUS` entries an artifact-only amend runs again (A434). @param {Context} ctx @param {string} rec */
+export function amendRedo(ctx, rec) { return gateField(ctx, rec, 'redo').split(',').filter((x) => x !== ''); }
+
+/**
+ * A434 (issue 446 AC-3): after an artifact-only amend (`artifact_only: "yes"` in the REOPEN record: its fix_scope names only run artifacts that are gate artifacts), the gates it does not
+ * name keep the record that was current when the run was reopened: the latest record of that gate and focus before the REOPEN, or the one an earlier artifact-only amend carried.
+ * Only while the task-owned patch is byte-identical to the one each of those REOPEN records holds (a product change, a test change included, ends every carry, so every gate runs again);
+ * never for SECRETS (it runs again after every amend) and never for a gate and focus the amend named. The record found is still judged by `gateFocusStatus` (validity, fingerprint).
+ * @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} focus '-' for the gate's own focus
+ */
+export function artifactAmendCarry(ctx, dir, id, gate, focus) {
+  if (gate === 'SECRETS') return '';
+  const reopens = amendReopens(ctx, dir);
+  if (reopens.length === 0 || gateField(ctx, reopens[reopens.length - 1], 'artifact_only') !== 'yes') return '';
+  const fc = focus === '-' ? gateFocus(gate) : focus;
+  const patch = taskPatchFingerprint(ctx, dir);
+  for (let k = reopens.length - 1; k >= 0; k--) {
+    const r = reopens[k];
+    if (gateField(ctx, r, 'artifact_only') !== 'yes' || gateField(ctx, r, 'patch_sha256') !== patch) return '';
+    if (amendRedo(ctx, r).includes(`${gate}:${fc}`)) return '';
+    const lo = k > 0 ? Number(gateField(ctx, reopens[k - 1], 'seq')) : 0; const hi = Number(gateField(ctx, r, 'seq'));
+    let last = '';
+    for (const n of gateNames(ctx, dir)) {
+      const f = gf(ctx, dir, n); const s = Number(gateField(ctx, f, 'seq'));
+      if (gateField(ctx, f, 'gate') === gate && s > lo && s < hi && gateField(ctx, f, 'focus') === fc) last = f;
+    }
+    if (last !== '') return last;
+    // the amend before this one was an ordinary one: the record current then was the one the read-set rule carried over it (A200), judged on the patch as DONE judged it
+    if (k > 0 && gateField(ctx, reopens[k - 1], 'artifact_only') !== 'yes') return focus === '-' ? gateAmendCarry(ctx, dir, id, gate, 'patch', patch, lo) : '';
+  }
+  return '';
+}
+
+/**
+ * The record that decides a gate focus now, in the order `gateFocusStatus` takes them: the latest one since the last amend, else the one an artifact-only amend carries, else the one
+ * the read-set rule carries over an amend (A200, judged on the task-owned patch as DONE judges it) (A434). @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} focus
+ */
+export function currentGateRecord(ctx, dir, id, gate, focus) {
+  const last = gateLatestFile(ctx, dir, gate, focus);
+  if (last !== '') return last;
+  const art = artifactAmendCarry(ctx, dir, id, gate, focus);
+  if (art !== '' || focus !== '-') return art;
+  return gateAmendCarry(ctx, dir, id, gate, 'patch', taskPatchFingerprint(ctx, dir));
+}
+
+/**
+ * A434 (issue 446 AC-4): the status a gate focus had before the last amend, for a run that ended (FAILED, BLOCKED) with that focus missing: the latest record of it before the amend's
+ * REOPEN, when that record is still valid for the frozen contract (its artifact and manifest intact). History only: no gate is satisfied by it. '' when there is none.
+ * @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} focus
+ */
+export function statusBeforeAmend(ctx, dir, id, gate, focus) {
+  const reopens = amendReopens(ctx, dir);
+  if (reopens.length === 0) return '';
+  const r = reopens[reopens.length - 1];
+  const re = Number(gateField(ctx, r, 'seq'));
+  const fc = focus === '-' ? gateFocus(gate) : focus;
+  let last = '';
+  for (const n of gateNames(ctx, dir)) {
+    const f = gf(ctx, dir, n);
+    if (gateField(ctx, f, 'gate') === gate && Number(gateField(ctx, f, 'seq')) < re && gateField(ctx, f, 'focus') === fc) last = f;
+  }
+  if (last === '' || !validGateFile(ctx, dir, id, last)) return '';
+  const res = gateField(ctx, last, 'result');
+  const s = res === 'fail' ? (failFullyWaived(ctx, dir, last) ? 'waived' : 'fail') : res;
+  const name = r.slice(r.lastIndexOf('/') + 1, r.lastIndexOf('/') + 4);
+  return `${s} (before amend ${name})`;
 }
 
 /**
@@ -794,11 +951,18 @@ export function statusRank(s) { return s === 'pass' || s === 'unsupported' ? 0 :
 
 /**
  * `gate_focus_status ID GATE FOCUS MODE NOW`: the latest record of that gate and focus ('-' = the gate's own).
- * @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} focus @param {string} mode @param {string} now
+ * @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} focus @param {string} mode0 @param {string} now0
  */
-export function gateFocusStatus(ctx, dir, id, gate, focus, mode, now) {
-  const key = mode === 'patch' ? 'patch_sha256' : 'fingerprint';
+export function gateFocusStatus(ctx, dir, id, gate, focus, mode0, now0) {
+  let mode = mode0; let now = now0;
   let last = gateLatestFile(ctx, dir, gate, focus);
+  if (last === '') {
+    // A434: a record an artifact-only amend carries is judged as the CODE_DONE handoff judged it before the amend: on the task-owned patch (the completion report published into the
+    // tree since then is no input of a gate); the carry itself holds only while that patch is unchanged
+    last = artifactAmendCarry(ctx, dir, id, gate, focus);
+    if (last !== '') { mode = 'patch'; now = taskPatchFingerprint(ctx, dir); }
+  }
+  const key = mode === 'patch' ? 'patch_sha256' : 'fingerprint';
   if (last === '' && focus === '-' && mode !== 'strict') last = gateAmendCarry(ctx, dir, id, gate, mode, now);
   if (last === '') return 'missing';
   if (!validGateFile(ctx, dir, id, last)) return 'stale';
@@ -1006,25 +1170,54 @@ export function reopenedFindings(ctx, dir, id) {
  * @param {Context} ctx @param {string} [dir] the run folder (no folder: the global key)
  */
 export function maxFixRounds(ctx, dir) {
+  if (dir !== undefined) return baseMaxFixRounds(ctx, dir) + extraFixRounds(ctx, dir, lastRowSeq(ctx, dir, 'REOPEN'), Infinity);
+  const g = ctx.config().get('review.max_fix_rounds', '');
+  return Number(/^[0-9]+$/.test(g) ? g : '2');
+}
+
+/** `max_fix_rounds` of the run's class without the rounds the user added (A364). @param {Context} ctx @param {string} dir */
+function baseMaxFixRounds(ctx, dir) {
   const g = ctx.config().get('review.max_fix_rounds', '');
   let v = /^[0-9]+$/.test(g) ? g : '2';
-  if (dir !== undefined) {
-    const cls = pipelineClass(ctx, dir);
-    const c = pipelineClassValid(cls) ? ctx.config().get(`pipelines.${cls}.max_fix_rounds`, '') : '';
-    // the class default replaces the global value, except a global value LOWER than the built-in default 2: a stricter project setting wins (A364)
-    if (/^[0-9]+$/.test(c) && Number(c) >= 1 && Number(c) <= 10) v = /^[0-9]+$/.test(g) && Number(g) < 2 && Number(g) < Number(c) ? g : c;
-    return Number(v) + extraFixRounds(ctx, dir);
-  }
+  const cls = pipelineClass(ctx, dir);
+  const c = pipelineClassValid(cls) ? ctx.config().get(`pipelines.${cls}.max_fix_rounds`, '') : '';
+  // the class default replaces the global value, except a global value LOWER than the built-in default 2: a stricter project setting wins (A364)
+  if (/^[0-9]+$/.test(c) && Number(c) >= 1 && Number(c) <= 10) v = /^[0-9]+$/.test(g) && Number(g) < 2 && Number(g) < Number(c) ? g : c;
   return Number(v);
 }
 
 /**
- * A423 (issue 426 AC-4): the rounds the user added with "one more fix round" in a followups question since the last reopen: one per question whose LAST answer row is the user's and carries that
- * choice (the sealed row `answer.mjs` writes only for the user's own reply to the control plane's question). @param {Context} ctx @param {string} dir
+ * A433 (issue 447 AC-5): the fix rounds of the run per reopen segment, from the sealed ledger: the `handoff:IMPLEMENTING fix_round=N` rows (as `fixRoundsLedger` counts them) between two
+ * `REOPEN` rows, each segment with the bound it had (`max_fix_rounds` plus the rounds the user added in it) and the number of the reopen record that opened it ('' for the first).
+ * A reopen starts a new budget (`fixRoundsUsed` counts since the last one), so `6 of 3` over two segments is told as `3 of 3, then 3 of 3 after reopen 034`. @param {Context} ctx @param {string} dir
+ * @returns {Array<{ used: number, max: number, reopen: string }>}
  */
-function extraFixRounds(ctx, dir) {
-  const since = lastRowSeq(ctx, dir, 'REOPEN');
-  const asks = ledgerRows(ctx, dir, 'ask').filter((r) => r.seq > since && /(^| )followups=[0-9]+( |$)/.test(r.detail));
+export function fixRoundsSegments(ctx, dir) {
+  const base = baseMaxFixRounds(ctx, dir);
+  /** @type {Array<{ used: number, from: number, to: number, reopen: string }>} */ const segs = [{ used: 0, from: 0, to: Infinity, reopen: '' }];
+  for (const r of ledgerRows(ctx, dir, /^(handoff:IMPLEMENTING|REOPEN)$/)) {
+    const cur = segs[segs.length - 1];
+    if (r.event === 'REOPEN') { cur.to = r.seq; segs.push({ used: 0, from: r.seq, to: Infinity, reopen: /^gates\/([0-9]{3})-/.exec(r.detail)?.[1] ?? '?' }); continue; }
+    if (r.detail.startsWith('fix_round=')) cur.used++;
+  }
+  return segs.map((s) => ({ used: s.used, max: base + extraFixRounds(ctx, dir, s.from, s.to), reopen: s.reopen }));
+}
+
+/** A433 (issue 447 AC-5): the Facts text of the fix rounds: `N of M`, and for each reopen `, then N of M after reopen NNN`. @param {Context} ctx @param {string} dir */
+export function fixRoundsFactsText(ctx, dir) {
+  return fixRoundsSegments(ctx, dir).map((s, i) => (i === 0 ? `${s.used} of ${s.max}` : `then ${s.used} of ${s.max} after reopen ${s.reopen}`)).join(', ');
+}
+
+/**
+ * A423 (issue 426 AC-4): the rounds the user added with "one more fix round" in a followups question in the ledger rows after FROM and before TO (the current segment: since the last reopen):
+ * one per question whose LAST answer row is the user's and carries that choice (the sealed row `answer.mjs` writes only for the user's own reply to the control plane's question);
+ * a survivors question (A433) counts only when it was asked with the review rounds spent.
+ * @param {Context} ctx @param {string} dir @param {number} from @param {number} to
+ */
+function extraFixRounds(ctx, dir, from, to) {
+  // A433: a survivors question asked while review rounds were left (`survivors=1 spent=0`) adds none: its "one more fix round" is the next of those rounds
+  const asks = ledgerRows(ctx, dir, 'ask').filter((r) => r.seq > from && r.seq < to && /(^| )followups=[0-9]+( |$)/.test(r.detail)
+    && !(/(^| )survivors=1( |$)/.test(r.detail) && !/(^| )spent=1( |$)/.test(r.detail)));
   if (asks.length === 0) return 0;
   const answers = ledgerRows(ctx, dir, /^answer(-amend)?$/);
   let n = 0;
